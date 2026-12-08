@@ -5,25 +5,17 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   CheckCircle2,
-  GraduationCap,
   KeyRound,
   LogOut,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { AuthSplitShell } from "@/components/auth/AuthSplitShell";
 import { FaceScanner } from "@/components/auth/FaceScanner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { verifyFaceMatch } from "@/lib/face-recognition";
@@ -139,166 +131,160 @@ function LoginFormContent() {
   };
 
   return (
-    <Card className="w-full max-w-md shadow-sm">
-      <CardHeader className="space-y-2">
+    <div className="space-y-5">
+      <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Badge variant="secondary">
+          <Badge className="rounded-full bg-[#D1F8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
             {step === "credentials" ? "Step 1 of 2" : "Step 2 of 2"}
           </Badge>
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <ShieldCheck className="size-3.5 text-primary" />
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#52657A]">
+            <ShieldCheck className="size-3.5 text-[#3674B5]" />
             Biometric MFA
           </span>
         </div>
-        <CardTitle className="text-xl">
+        <h2 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+          {step === "credentials" ? "Welcome back" : "Biometric Face Verification"}
+        </h2>
+        <p className="text-sm text-[#52657A]">
           {step === "credentials"
-            ? "Sign in to StudyPulse AI"
-            : "Biometric Face Verification"}
-        </CardTitle>
-        <CardDescription>
-          {step === "credentials"
-            ? "Enter your email and password to proceed to face verification."
+            ? "Sign in with your university email and quick face verification."
             : userName
               ? `Welcome back, ${userName}. Verify your face to unlock your workspace.`
               : "Verify your face to unlock your workspace."}
-        </CardDescription>
-      </CardHeader>
+        </p>
+      </div>
 
-      <CardContent className="space-y-4">
-        {error && (
-          <Alert variant="destructive">
-            <ShieldAlert className="size-4" />
-            <AlertTitle>
-              {verificationFailed ? "Verification Mismatch" : "Authentication Error"}
-            </AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+      {error && (
+        <Alert variant="destructive" className="rounded-xl">
+          <ShieldAlert className="size-4" />
+          <AlertTitle>
+            {verificationFailed ? "Verification Mismatch" : "Authentication Error"}
+          </AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
 
-        {verificationSuccess && (
-          <Alert>
-            <CheckCircle2 className="size-4 text-emerald-600" />
-            <AlertTitle>Face Verified</AlertTitle>
-            <AlertDescription>
-              Identity confirmed. Redirecting to your workspace...
-            </AlertDescription>
-          </Alert>
-        )}
+      {verificationSuccess && (
+        <Alert className="rounded-xl border-[#A1E3F9] bg-[#D1F8EF]/60 text-[#0F172A]">
+          <CheckCircle2 className="size-4 text-[#3674B5]" />
+          <AlertTitle className="text-[#3674B5]">Face Verified</AlertTitle>
+          <AlertDescription className="text-[#52657A]">
+            Identity confirmed. Redirecting to your workspace...
+          </AlertDescription>
+        </Alert>
+      )}
 
-        {step === "credentials" && (
-          <form onSubmit={handleCredentialsSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="login-email">Email Address</Label>
-              <Input
-                id="login-email"
-                type="email"
-                placeholder="alex@university.edu"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                autoComplete="email"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="login-password">Password</Label>
-              <Input
-                id="login-password"
-                type="password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-            </div>
-
-            <Button type="submit" className="w-full" disabled={isLoading}>
-              <KeyRound className="size-4" />
-              <span>{isLoading ? "Signing in..." : "Continue to Face Verification"}</span>
-            </Button>
-          </form>
-        )}
-
-        {step === "face_verify" && (
-          <div className="space-y-3">
-            <FaceScanner
-              mode="verify"
-              title="Biometric Face Verification"
-              description="Look at the camera to verify your identity (Euclidean distance < 0.5)."
-              captureLabel="Verify Identity"
-              isSubmitting={verificationSuccess}
-              disabled={verificationSuccess || isLoading}
-              onCapture={handleFaceVerify}
+      {step === "credentials" && (
+        <form onSubmit={handleCredentialsSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="login-email" className="text-xs font-semibold text-[#0F172A]">
+              Email address
+            </Label>
+            <Input
+              id="login-email"
+              type="email"
+              placeholder="alex@university.edu"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              autoComplete="email"
+              className="h-11 rounded-xl border-[#E2E8F0] bg-[#F4F8FB] px-3.5 text-sm text-[#0F172A] placeholder:text-[#52657A]/60 focus-visible:bg-white"
             />
+          </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {verificationFailed && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="w-full"
-                  onClick={() => {
-                    setVerificationFailed(false);
-                    setError(null);
-                  }}
-                >
-                  <RefreshCw className="size-4" />
-                  Retry Scan
-                </Button>
-              )}
+          <div className="space-y-1.5">
+            <Label htmlFor="login-password" className="text-xs font-semibold text-[#0F172A]">
+              Password
+            </Label>
+            <Input
+              id="login-password"
+              type="password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="current-password"
+              className="h-11 rounded-xl border-[#E2E8F0] bg-[#F4F8FB] px-3.5 text-sm text-[#0F172A] placeholder:text-[#52657A]/60 focus-visible:bg-white"
+            />
+          </div>
 
+          <Button
+            type="submit"
+            className="h-11 w-full rounded-xl bg-[#3674B5] font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+            disabled={isLoading}
+          >
+            <KeyRound className="size-4" />
+            <span>{isLoading ? "Signing in..." : "Continue to Face Verification"}</span>
+          </Button>
+        </form>
+      )}
+
+      {step === "face_verify" && (
+        <div className="space-y-3">
+          <FaceScanner
+            mode="verify"
+            title="Biometric Face Verification"
+            description="Look at the camera to verify your identity (Euclidean distance < 0.5)."
+            captureLabel="Verify Face & Enter Workspace"
+            isSubmitting={verificationSuccess}
+            disabled={verificationSuccess || isLoading}
+            onCapture={handleFaceVerify}
+          />
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {verificationFailed && (
               <Button
                 type="button"
-                variant="outline"
-                className="w-full"
-                disabled={isLoading || verificationSuccess}
-                onClick={() => void handleSignOutCancel()}
+                variant="secondary"
+                className="h-10 w-full rounded-xl bg-[#D1F8EF] font-semibold text-[#3674B5] hover:bg-[#D1F8EF]/80"
+                onClick={() => {
+                  setVerificationFailed(false);
+                  setError(null);
+                }}
               >
-                <LogOut className="size-4" />
-                Sign Out
+                <RefreshCw className="size-4" />
+                Retry Scan
               </Button>
-            </div>
-          </div>
-        )}
-      </CardContent>
+            )}
 
-      <CardFooter className="justify-center border-t pt-4">
-        <p className="text-sm text-muted-foreground">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 w-full rounded-xl border-[#E2E8F0] text-[#52657A] hover:bg-[#F4F8FB] hover:text-[#0F172A]"
+              disabled={isLoading || verificationSuccess}
+              onClick={() => void handleSignOutCancel()}
+            >
+              <LogOut className="size-4" />
+              Sign Out
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="border-t border-[#E2E8F0] pt-4 text-center">
+        <p className="text-sm text-[#52657A]">
           Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-medium text-primary hover:underline">
+          <Link href="/register" className="font-semibold text-[#578FCA] hover:text-[#3674B5] hover:underline">
             Create an account
           </Link>
         </p>
-      </CardFooter>
-    </Card>
+      </div>
+    </div>
   );
 }
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-muted/30 px-4 py-10">
-      <div className="mb-6 flex items-center gap-2.5">
-        <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-          <GraduationCap className="size-5" />
-        </div>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">StudyPulse AI</h1>
-          <p className="text-xs text-muted-foreground">
-            Biometric Study &amp; Quiz Workspace
-          </p>
-        </div>
-      </div>
-
+    <AuthSplitShell activeTab="login">
       <Suspense
         fallback={
-          <Card className="w-full max-w-md p-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-[#F4F8FB] p-6 text-center text-sm text-[#52657A]">
             Loading sign-in form...
-          </Card>
+          </div>
         }
       >
         <LoginFormContent />
       </Suspense>
-    </main>
+    </AuthSplitShell>
   );
 }

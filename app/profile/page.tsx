@@ -4,15 +4,14 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  Award,
-  BookCheck,
   Camera,
   CheckCircle2,
+  LogOut,
   Save,
   ShieldCheck,
-  User as UserIcon,
 } from "lucide-react";
 import { FaceScanner } from "@/components/auth/FaceScanner";
+import { LogoutConfirmDialog } from "@/components/layout/LogoutConfirmDialog";
 import { Navbar } from "@/components/layout/Navbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -37,13 +36,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { createClient } from "@/lib/supabase/client";
-import type { QuizSessionHistory, UserProfile } from "@/types/study";
-
-interface StudyStats {
-  totalQuizzes: number;
-  averageScore: number;
-  weakTopicsCount: number;
-}
+import type { UserProfile } from "@/types/study";
 
 function getInitials(name?: string | null, email?: string | null): string {
   const source = name?.trim() || email?.trim() || "U";
@@ -56,14 +49,23 @@ function getInitials(name?: string | null, email?: string | null): string {
 
 export default function ProfilePage() {
   const router = useRouter();
+  const [isLogoutDialogOpen, setIsLogoutDialogOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [fullNameInput, setFullNameInput] = useState("");
-  const [stats, setStats] = useState<StudyStats>({
-    totalQuizzes: 0,
-    averageScore: 0,
-    weakTopicsCount: 0,
-  });
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingName, setIsSavingName] = useState(false);
@@ -91,26 +93,25 @@ export default function ProfilePage() {
           return;
         }
 
-        const [profileResult, sessionsResult] = await Promise.all([
-          supabase.from("profiles").select("*").eq("id", user.id).single(),
-          supabase
-            .from("quiz_sessions")
-            .select("id, accuracy_percentage, weak_topic_ids")
-            .eq("user_id", user.id),
-        ]);
+        const { data: profileData, error: profileError } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", user.id)
+          .single();
 
         if (cancelled) return;
 
-        if (profileResult.error && profileResult.error.code !== "PGRST116") {
-          throw new Error(profileResult.error.message);
+        if (profileError && profileError.code !== "PGRST116") {
+          throw new Error(profileError.message);
         }
 
-        const loadedProfile: UserProfile = profileResult.data
-          ? (profileResult.data as UserProfile)
+        const loadedProfile: UserProfile = profileData
+          ? (profileData as UserProfile)
           : {
               id: user.id,
               email: user.email ?? "",
-              full_name: (user.user_metadata?.full_name as string | undefined) ?? null,
+              full_name:
+                (user.user_metadata?.full_name as string | undefined) ?? null,
               avatar_url: null,
               face_descriptor: null,
               face_enrolled_at: null,
@@ -120,37 +121,6 @@ export default function ProfilePage() {
 
         setProfile(loadedProfile);
         setFullNameInput(loadedProfile.full_name ?? "");
-
-        if (sessionsResult.error) {
-          throw new Error(sessionsResult.error.message);
-        }
-
-        const sessions = (sessionsResult.data ?? []) as Pick<
-          QuizSessionHistory,
-          "id" | "accuracy_percentage" | "weak_topic_ids"
-        >[];
-
-        const totalQuizzes = sessions.length;
-        const averageScore =
-          totalQuizzes > 0
-            ? Math.round(
-                sessions.reduce((sum, item) => sum + (item.accuracy_percentage ?? 0), 0) /
-                  totalQuizzes
-              )
-            : 0;
-
-        const uniqueWeakTopics = new Set<string>();
-        sessions.forEach((session) => {
-          (session.weak_topic_ids ?? []).forEach((topicId) => {
-            uniqueWeakTopics.add(topicId);
-          });
-        });
-
-        setStats({
-          totalQuizzes,
-          averageScore,
-          weakTopicsCount: uniqueWeakTopics.size,
-        });
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -258,7 +228,9 @@ export default function ProfilePage() {
           : prev
       );
       setIsFaceDialogOpen(false);
-      setSuccessMessage("Your face biometric data has been re-enrolled successfully.");
+      setSuccessMessage(
+        "Your face biometric data has been re-enrolled successfully."
+      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -271,195 +243,128 @@ export default function ProfilePage() {
   };
 
   const isFaceEnrolled =
-    Array.isArray(profile?.face_descriptor) && profile.face_descriptor.length === 128;
+    Array.isArray(profile?.face_descriptor) &&
+    profile.face_descriptor.length === 128;
 
   return (
-    <div className="min-h-screen bg-muted/20">
+    <div className="min-h-screen bg-[#F4F8FB] md:flex">
       <Navbar userName={profile?.full_name} userEmail={profile?.email} />
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight">Student Profile</h1>
-          <p className="text-sm text-muted-foreground">
-            Manage your account details, review overall quiz performance, and update your
-            biometric face enrollment.
-          </p>
-        </div>
-
-        {error && (
-          <Alert variant="destructive">
-            <AlertTriangle className="size-4" />
-            <AlertTitle>Error</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        {successMessage && (
-          <Alert>
-            <CheckCircle2 className="size-4 text-emerald-600" />
-            <AlertTitle>Saved</AlertTitle>
-            <AlertDescription>{successMessage}</AlertDescription>
-          </Alert>
-        )}
-
-        {isLoading ? (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Skeleton className="h-28 rounded-xl" />
-              <Skeleton className="h-28 rounded-xl" />
-              <Skeleton className="h-28 rounded-xl" />
-            </div>
-            <Skeleton className="h-64 rounded-xl" />
+      <main className="min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-5 md:px-8 md:py-8">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-[28px]">
+              Account &amp; Biometric Settings
+            </h1>
+            <p className="text-sm text-[#52657A]">
+              Manage your profile details and on-device facial verification
+              credentials.
+            </p>
           </div>
-        ) : (
-          <>
-            <section className="grid gap-4 sm:grid-cols-3">
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardDescription>Total Quizzes Taken</CardDescription>
-                  <BookCheck className="size-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{stats.totalQuizzes}</p>
-                </CardContent>
-              </Card>
 
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardDescription>Average Score</CardDescription>
-                  <Award className="size-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{stats.averageScore}%</p>
-                </CardContent>
-              </Card>
+          {error && (
+            <Alert variant="destructive" className="rounded-2xl">
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Error</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
 
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardDescription>Weak Topics Count</CardDescription>
-                  <AlertTriangle className="size-4 text-amber-500" />
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{stats.weakTopicsCount}</p>
-                </CardContent>
-              </Card>
-            </section>
+          {successMessage && (
+            <Alert className="rounded-2xl border-[#A1E3F9] bg-[#D1F8EF]/60 text-[#0F172A]">
+              <CheckCircle2 className="size-4 text-[#3674B5]" />
+              <AlertTitle className="text-[#3674B5]">Saved</AlertTitle>
+              <AlertDescription className="text-[#52657A]">
+                {successMessage}
+              </AlertDescription>
+            </Alert>
+          )}
 
-            <div className="grid gap-6 md:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-lg">
-                    <UserIcon className="size-4" />
-                    Account Information
-                  </CardTitle>
-                  <CardDescription>
-                    Update your display name shown across StudyPulse AI.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-5">
+          {isLoading ? (
+            <div className="space-y-6">
+              <Skeleton className="h-32 rounded-2xl" />
+              <Skeleton className="h-60 rounded-2xl" />
+            </div>
+          ) : (
+            <>
+              {/* Profile Identity & Biometric Banner Card */}
+              <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
                   <div className="flex items-center gap-4">
-                    <Avatar size="lg">
-                      <AvatarFallback>
+                    <Avatar className="size-14 bg-[#3674B5] text-white">
+                      <AvatarFallback className="bg-[#3674B5] text-base font-bold text-white">
                         {getInitials(profile?.full_name, profile?.email)}
                       </AvatarFallback>
                     </Avatar>
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">
-                        {profile?.full_name || "Unnamed Student"}
-                      </p>
-                      <p className="truncate text-sm text-muted-foreground">
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="truncate text-lg font-bold text-[#0F172A]">
+                          {profile?.full_name || "Unnamed Student"}
+                        </h2>
+                        <Badge
+                          className={`gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isFaceEnrolled
+                              ? "bg-[#D1F8EF] text-[#3674B5] hover:bg-[#D1F8EF]"
+                              : "bg-rose-100 text-rose-700 hover:bg-rose-100"
+                          }`}
+                        >
+                          <ShieldCheck className="size-3" />
+                          {isFaceEnrolled
+                            ? "Biometric Face ID Enrolled"
+                            : "Face ID Not Enrolled"}
+                        </Badge>
+                      </div>
+                      <p className="truncate font-mono text-xs text-[#52657A]">
                         {profile?.email}
                       </p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleSaveName} className="space-y-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="profile-full-name">Full Name</Label>
-                      <Input
-                        id="profile-full-name"
-                        type="text"
-                        value={fullNameInput}
-                        onChange={(e) => setFullNameInput(e.target.value)}
-                        placeholder="Enter your full name"
-                        required
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="profile-email">Email Address</Label>
-                      <Input
-                        id="profile-email"
-                        type="email"
-                        value={profile?.email ?? ""}
-                        disabled
-                      />
-                    </div>
-
-                    <Button type="submit" disabled={isSavingName}>
-                      <Save className="size-4" />
-                      <span>{isSavingName ? "Saving..." : "Save Changes"}</span>
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-lg">
-                    <ShieldCheck className="size-4" />
-                    Biometric Face Data
-                  </CardTitle>
-                  <CardDescription>
-                    Your 128-dimensional face signature is used for login verification.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="flex items-center justify-between rounded-lg border bg-muted/30 p-4">
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium">Enrollment Status</p>
-                      <p className="text-xs text-muted-foreground">
-                        {profile?.face_enrolled_at
-                          ? `Last updated on ${new Date(
-                              profile.face_enrolled_at
-                            ).toLocaleDateString("en-US", {
-                              year: "numeric",
-                              month: "short",
-                              day: "numeric",
-                            })}`
-                          : "No face data recorded yet."}
+                      <p className="text-xs text-[#52657A]">
+                        Last Biometric Enrollment:{" "}
+                        <span className="font-medium text-[#0F172A]">
+                          {profile?.face_enrolled_at
+                            ? new Date(
+                                profile.face_enrolled_at
+                              ).toLocaleDateString("en-US", {
+                                year: "numeric",
+                                month: "short",
+                                day: "numeric",
+                              })
+                            : "No face data recorded yet"}
+                        </span>
                       </p>
                     </div>
-                    <Badge
-                      variant={isFaceEnrolled ? "default" : "destructive"}
-                      className={
-                        isFaceEnrolled
-                          ? "bg-emerald-600 text-white hover:bg-emerald-600"
-                          : undefined
-                      }
-                    >
-                      {isFaceEnrolled ? "Enrolled" : "Not Enrolled"}
-                    </Badge>
                   </div>
 
-                  <Dialog open={isFaceDialogOpen} onOpenChange={setIsFaceDialogOpen}>
+                  <Dialog
+                    open={isFaceDialogOpen}
+                    onOpenChange={setIsFaceDialogOpen}
+                  >
                     <DialogTrigger
-                      render={<Button type="button" variant="outline" className="w-full" />}
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-10 shrink-0 rounded-full border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#F4F8FB]"
+                        />
+                      }
                     >
-                      <Camera className="size-4" />
-                      <span>Re-enroll Face Data</span>
+                      <Camera className="size-4 text-[#3674B5]" />
+                      <span>Re-scan Face Descriptor</span>
                     </DialogTrigger>
-                    <DialogContent className="sm:max-w-md">
+                    <DialogContent className="rounded-2xl border-[#E2E8F0] bg-white sm:max-w-md">
                       <DialogHeader>
-                        <DialogTitle>Re-enroll Face Biometric Data</DialogTitle>
-                        <DialogDescription>
-                          Capture a fresh scan to replace your stored facial signature.
+                        <DialogTitle className="text-[#0F172A]">
+                          Re-enroll Face Biometric Data
+                        </DialogTitle>
+                        <DialogDescription className="text-[#52657A]">
+                          Capture a fresh scan to replace your stored facial
+                          signature.
                         </DialogDescription>
                       </DialogHeader>
                       <FaceScanner
                         mode="enroll"
                         title="Capture New Face Scan"
-                        description="Position your face clearly inside the circle."
+                        description="Position your face clearly inside the frame."
                         captureLabel="Save New Face Data"
                         isSubmitting={isUpdatingFace}
                         onCapture={handleReEnrollFace}
@@ -468,10 +373,90 @@ export default function ProfilePage() {
                   </Dialog>
                 </CardContent>
               </Card>
-            </div>
-          </>
-        )}
+
+              {/* Account Information Form */}
+              <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <CardHeader>
+                  <CardTitle className="text-base font-bold text-[#0F172A]">
+                    Account Information
+                  </CardTitle>
+                  <CardDescription className="text-xs text-[#52657A]">
+                    Update your display name shown across StudyPulse AI.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleSaveName} className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label
+                          htmlFor="profile-full-name"
+                          className="text-xs font-semibold text-[#0F172A]"
+                        >
+                          Full Name
+                        </Label>
+                        <Input
+                          id="profile-full-name"
+                          type="text"
+                          value={fullNameInput}
+                          onChange={(e) => setFullNameInput(e.target.value)}
+                          placeholder="Enter your full name"
+                          required
+                          className="h-10 rounded-xl border-[#E2E8F0] bg-[#F4F8FB] px-3 text-sm text-[#0F172A] focus-visible:bg-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label
+                          htmlFor="profile-email"
+                          className="text-xs font-semibold text-[#0F172A]"
+                        >
+                          Email Address
+                        </Label>
+                        <Input
+                          id="profile-email"
+                          type="email"
+                          value={profile?.email ?? ""}
+                          disabled
+                          className="h-10 rounded-xl border-[#E2E8F0] bg-[#F4F8FB] px-3 font-mono text-xs text-[#52657A]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <Button
+                        type="submit"
+                        disabled={isSavingName}
+                        className="h-10 rounded-xl bg-[#3674B5] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                      >
+                        <Save className="size-3.5" />
+                        <span>{isSavingName ? "Saving..." : "Save Changes"}</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isLoggingOut}
+                        onClick={() => setIsLogoutDialogOpen(true)}
+                        className="h-10 rounded-full border-rose-200 px-5 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      >
+                        <LogOut className="size-3.5" />
+                        <span>Logout</span>
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </div>
       </main>
+
+      <LogoutConfirmDialog
+        open={isLogoutDialogOpen}
+        onOpenChange={setIsLogoutDialogOpen}
+        isLoading={isLoggingOut}
+        onConfirm={handleLogout}
+      />
     </div>
   );
 }

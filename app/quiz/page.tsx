@@ -7,15 +7,13 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
-  BookOpen,
   CheckCircle2,
   ClipboardCheck,
-  FileText,
   Loader2,
   RotateCcw,
   Sparkles,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -36,7 +34,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
@@ -44,10 +41,10 @@ import type {
   ExtractedTopic,
   QuizConfig,
   QuizDifficulty,
+  QuizDocumentType,
   QuizQuestion,
   QuizQuestionCount,
   QuizSessionHistory,
-  SupportedDocumentType,
   TopicPerformance,
   UserProfile,
 } from "@/types/study";
@@ -71,7 +68,7 @@ function normalizeDifficulty(value: unknown): QuizDifficulty {
 
 function readStoredSourceContext(
   fileName: string,
-  fileType: SupportedDocumentType
+  fileType: QuizDocumentType
 ): Pick<PendingQuizPayload, "geminiFileUri" | "extractedText"> {
   try {
     const rawStored = window.sessionStorage.getItem(PENDING_QUIZ_STORAGE_KEY);
@@ -93,13 +90,15 @@ function readStoredSourceContext(
 
 interface PendingQuizPayload {
   fileName: string;
-  fileType: SupportedDocumentType;
+  fileType: QuizDocumentType;
+  documentType?: QuizDocumentType;
   allTopics?: ExtractedTopic[];
   selectedTopics: ExtractedTopic[];
   questionCount: QuizQuestionCount;
   difficulty: QuizDifficulty;
   geminiFileUri?: string;
   extractedText?: string;
+  questions?: QuizQuestion[];
   isRetrainMode?: boolean;
   preparedAt?: string;
 }
@@ -393,11 +392,20 @@ function QuizPageContent() {
         }
 
         const parsedPayload = JSON.parse(rawStored) as PendingQuizPayload;
+        const resolvedDocType =
+          parsedPayload.documentType ?? parsedPayload.fileType;
+        const isGuidedDiagnostic =
+          resolvedDocType === "AI_GUIDED_PATH" &&
+          Array.isArray(parsedPayload.questions) &&
+          parsedPayload.questions.length > 0;
+
         if (
           !parsedPayload?.fileName ||
           !Array.isArray(parsedPayload.selectedTopics) ||
           parsedPayload.selectedTopics.length === 0 ||
-          (!parsedPayload.geminiFileUri && !parsedPayload.extractedText)
+          (!isGuidedDiagnostic &&
+            !parsedPayload.geminiFileUri &&
+            !parsedPayload.extractedText)
         ) {
           router.replace("/");
           return;
@@ -409,6 +417,11 @@ function QuizPageContent() {
         setUserAnswers({});
         setCurrentIndex(0);
         setPayload(parsedPayload);
+
+        if (isGuidedDiagnostic && parsedPayload.questions) {
+          setQuestions(parsedPayload.questions);
+          return;
+        }
 
         const generated = await requestGeneratedQuestions(parsedPayload);
         if (cancelled) return;
@@ -469,7 +482,7 @@ function QuizPageContent() {
       const { error: insertError } = await supabase.from("quiz_sessions").insert({
         user_id: user.id,
         document_name: payload.fileName,
-        document_type: payload.fileType,
+        document_type: payload.documentType ?? payload.fileType,
         extracted_topics: payload.allTopics ?? payload.selectedTopics,
         quiz_config: {
           question_count: payload.questionCount,
@@ -599,112 +612,73 @@ function QuizPageContent() {
   const progressPercentage =
     questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
-  return (
-    <div className="min-h-screen bg-muted/20">
-      <Navbar userName={profile?.full_name} userEmail={profile?.email} />
+  const isGuidedMode =
+    (payload?.documentType ?? payload?.fileType) === "AI_GUIDED_PATH";
+  const ringRadius = 38;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = evaluation
+    ? ringCircumference * (1 - evaluation.accuracyPercentage / 100)
+    : ringCircumference;
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
-        {isGenerating || isRetraining ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <Loader2 className="size-5 animate-spin text-primary" />
-                {isRetraining
-                  ? "Generating Targeted Weak-Topic Retraining Quiz..."
-                  : sessionId
-                    ? "Loading Saved Quiz Review..."
-                    : "Generating Your Exam Questions..."}
-              </CardTitle>
-              <CardDescription>
-                {sessionId && !isRetraining
-                  ? "Retrieving your completed quiz answers, topic breakdown, and explanations."
-                  : payload
-                    ? `Creating ${payload.questionCount} ${payload.difficulty} questions from "${payload.fileName}"`
-                    : "Preparing your study session..."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Skeleton className="h-8 w-3/4" />
-              <Skeleton className="h-14 w-full rounded-xl" />
-              <Skeleton className="h-14 w-full rounded-xl" />
-              <Skeleton className="h-14 w-full rounded-xl" />
-              <Skeleton className="h-14 w-full rounded-xl" />
-            </CardContent>
-          </Card>
-        ) : generationError ? (
-          <Card className="mx-auto max-w-xl">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="size-5" />
-                {sessionId && !payload?.isRetrainMode
-                  ? "Unable to Load Quiz Session"
-                  : "Quiz Generation Failed"}
-              </CardTitle>
-              <CardDescription>{generationError}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Link href="/">
-                <Button type="button" variant="outline">
-                  <ArrowLeft className="size-4" />
-                  Back to Workspace
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : evaluation ? (
-          /* Phase B: Evaluation, Answer Review & Weak Topic Retraining */
-          <div className="space-y-8">
+  if (evaluation && !isGenerating && !isRetraining && !generationError) {
+    return (
+      <div className="min-h-screen bg-[#F4F8FB] md:flex">
+        <Navbar userName={profile?.full_name} userEmail={profile?.email} />
+
+        <main className="min-w-0 flex-1 px-4 py-7 sm:px-8 lg:px-10">
+          <div className="mx-auto max-w-6xl space-y-7">
+            {/* Phase B Header */}
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="secondary">{payload?.difficulty}</Badge>
-                  {payload?.isRetrainMode && (
-                    <Badge className="gap-1 bg-amber-500 text-white hover:bg-amber-500">
-                      <RotateCcw className="size-3" />
-                      Weak Topic Retrain
-                    </Badge>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    {isHistoricalReview
-                      ? "Saved Session Review"
-                      : isSavingSession
-                        ? "Saving results..."
-                        : "Saved to Study History"}
-                  </span>
-                </div>
-                <h1 className="text-2xl font-bold tracking-tight">
-                  Exam Results: {payload?.fileName}
+                <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-[28px]">
+                  Quiz Evaluation &amp; Review
                 </h1>
+                <p className="text-sm text-[#52657A]">
+                  {payload?.fileName} &bull;{" "}
+                  {isHistoricalReview
+                    ? "Saved Session Review"
+                    : isSavingSession
+                      ? "Saving results..."
+                      : "Saved to Study History"}
+                </p>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Link href="/">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 rounded-full border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#F4F8FB]"
+                  >
+                    &larr; Back to Workspace
+                  </Button>
+                </Link>
                 {evaluation.weakTopicIds.length > 0 && (
                   <Button
                     type="button"
+                    className="h-10 rounded-full bg-[#3674B5] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
                     onClick={() => void handleRetrainWeakTopics()}
                     disabled={isRetraining}
                   >
-                    <Sparkles className="size-4" />
-                    Retrain Weak Topics ({evaluation.weakTopicIds.length})
+                    Retrain Weak Topics &rarr;
                   </Button>
                 )}
-                <Link href="/">
-                  <Button type="button" variant="outline">
-                    <ArrowLeft className="size-4" />
-                    Back to Workspace
-                  </Button>
-                </Link>
               </div>
             </div>
 
             {retrainError && (
-              <Alert variant="destructive">
+              <Alert variant="destructive" className="rounded-2xl">
                 <AlertTriangle className="size-4" />
                 <AlertTitle>Document Re-upload Required</AlertTitle>
                 <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <span>{retrainError}</span>
                   <Link href="/" className="shrink-0">
-                    <Button type="button" variant="outline" size="sm">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-xl"
+                    >
                       Go to Workspace
                     </Button>
                   </Link>
@@ -713,204 +687,320 @@ function QuizPageContent() {
             )}
 
             {saveWarning && (
-              <Alert variant="destructive">
+              <Alert variant="destructive" className="rounded-2xl">
                 <AlertTriangle className="size-4" />
                 <AlertTitle>History Sync Warning</AlertTitle>
                 <AlertDescription>{saveWarning}</AlertDescription>
               </Alert>
             )}
 
-            {/* Overall Score & Topic Mastery Breakdown */}
-            <div className="grid gap-6 lg:grid-cols-3">
-              <Card className="lg:col-span-1">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-lg">
-                    <Award className="size-5 text-primary" />
-                    Overall Score
-                  </CardTitle>
-                  <CardDescription>
-                    Deferred exam evaluation summary
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-4xl font-bold tracking-tight">
+            {/* Top 3-Card Bento Summary Row */}
+            <div className="grid gap-5 lg:grid-cols-3">
+              {/* 1. Overall Score Card */}
+              <Card className="flex items-center justify-center rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <div className="flex items-center gap-5">
+                  <div className="relative flex size-24 shrink-0 items-center justify-center">
+                    <svg className="size-24 -rotate-90" viewBox="0 0 96 96">
+                      <circle
+                        cx="48"
+                        cy="48"
+                        r={ringRadius}
+                        fill="none"
+                        stroke="#E2E8F0"
+                        strokeWidth="8"
+                      />
+                      <circle
+                        cx="48"
+                        cy="48"
+                        r={ringRadius}
+                        fill="none"
+                        stroke="#3674B5"
+                        strokeWidth="8"
+                        strokeLinecap="round"
+                        strokeDasharray={ringCircumference}
+                        strokeDashoffset={ringOffset}
+                      />
+                    </svg>
+                    <span className="absolute font-mono text-lg font-bold text-[#0F172A]">
                       {evaluation.accuracyPercentage}%
                     </span>
-                    <span className="text-sm text-muted-foreground">
-                      ({evaluation.score} / {evaluation.totalQuestions} correct)
-                    </span>
                   </div>
-                  <Progress value={evaluation.accuracyPercentage} />
-                  <p className="text-xs text-muted-foreground">
-                    {evaluation.weakTopicIds.length > 0
-                      ? `${evaluation.weakTopicIds.length} topic(s) scored below 70% and are flagged as Needs Review.`
-                      : "Great job! You achieved 70% or higher across all tested topics."}
-                  </p>
-                </CardContent>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-[#52657A]">
+                      Overall Score
+                    </p>
+                    <p className="font-mono text-xl font-bold text-[#0F172A]">
+                      {evaluation.score} / {evaluation.totalQuestions} Correct
+                    </p>
+                    <Badge
+                      className={`gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        evaluation.accuracyPercentage >= 70
+                          ? "bg-[#D1F8EF] text-[#3674B5] hover:bg-[#D1F8EF]"
+                          : "bg-amber-100 text-amber-800 hover:bg-amber-100"
+                      }`}
+                    >
+                      <CheckCircle2 className="size-3" />
+                      {evaluation.accuracyPercentage >= 70
+                        ? "Passed • Target 70%"
+                        : "Needs Review • Target 70%"}
+                    </Badge>
+                  </div>
+                </div>
               </Card>
 
-              <Card className="lg:col-span-2">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-lg">
-                    <BookOpen className="size-5 text-primary" />
-                    Topic Mastery Breakdown
-                  </CardTitle>
-                  <CardDescription>
-                    Topics below 70% accuracy are flagged for targeted retraining.
-                  </CardDescription>
+              {/* 2. Topic Mastery Card */}
+              <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm font-bold text-[#0F172A]">
+                      Topic Mastery
+                    </CardTitle>
+                    <span className="font-mono text-xs text-[#52657A]">
+                      {evaluation.topicPerformance.length}{" "}
+                      {evaluation.topicPerformance.length === 1
+                        ? "sub-topic"
+                        : "sub-topics"}
+                    </span>
+                  </div>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-3">
                   {evaluation.topicPerformance.map((topic) => (
                     <div key={topic.topic_id} className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-medium">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-semibold text-[#0F172A]">
                           {topic.topic_title}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-1.5">
                           {topic.needs_review && (
-                            <Badge variant="destructive" className="gap-1">
-                              <AlertTriangle className="size-3" />
+                            <Badge className="rounded-full bg-amber-100 px-2 py-0 text-[10px] font-semibold text-amber-800 hover:bg-amber-100">
                               Needs Review
                             </Badge>
                           )}
-                          <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                            {topic.correct_count}/{topic.total_count} ({topic.accuracy}%)
+                          <span className="font-mono font-semibold text-[#52657A] tabular-nums">
+                            {topic.accuracy}%
                           </span>
                         </div>
                       </div>
-                      <Progress value={topic.accuracy} />
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E9F1F8]">
+                        <div
+                          className={`h-full rounded-full ${
+                            topic.needs_review ? "bg-[#578FCA]" : "bg-[#3674B5]"
+                          }`}
+                          style={{ width: `${topic.accuracy}%` }}
+                        />
+                      </div>
                     </div>
                   ))}
                 </CardContent>
               </Card>
+
+              {/* 3. Adaptive Retraining Ready Card */}
+              <Card className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white pt-0 shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <div className="flex items-center gap-2 bg-[#D1F8EF] px-5 py-3.5 text-[#0F172A]">
+                  <Zap className="size-4 text-[#3674B5]" />
+                  <h3 className="text-sm font-bold tracking-tight">
+                    {evaluation.weakTopicIds.length > 0
+                      ? "Adaptive Retraining Ready"
+                      : "All Topics Mastered"}
+                  </h3>
+                </div>
+
+                <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-4">
+                  <p className="text-xs leading-relaxed text-[#52657A]">
+                    {evaluation.weakTopicIds.length > 0
+                      ? `${evaluation.weakTopicIds.length} sub-topic(s) scored below 70%. Generate a focused remedial drill to lock in those concepts.`
+                      : "Great work! Every tested sub-topic scored 70% or higher on this assessment."}
+                  </p>
+
+                  {evaluation.weakTopicIds.length > 0 ? (
+                    <Button
+                      type="button"
+                      className="h-10 w-full rounded-full bg-[#3674B5] text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                      onClick={() => void handleRetrainWeakTopics()}
+                      disabled={isRetraining}
+                    >
+                      <Sparkles className="size-3.5" />
+                      Start Weak-Topic Drill
+                    </Button>
+                  ) : (
+                    <Link href="/" className="w-full">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-10 w-full rounded-full border-[#E2E8F0] text-xs font-semibold text-[#3674B5] hover:bg-[#D1F8EF]/40"
+                      >
+                        Start New Study Session
+                      </Button>
+                    </Link>
+                  )}
+                </CardContent>
+              </Card>
             </div>
 
-            {/* Answer Review Section */}
+            {/* Detailed Answer & Explanations */}
             <section className="space-y-4">
-              <h2 className="text-xl font-semibold tracking-tight">
-                Answer Review &amp; Explanations
-              </h2>
+              <Tabs defaultValue="all" className="space-y-4">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">
+                    Detailed Answer &amp; Explanations
+                  </h2>
 
-              <Tabs defaultValue="all">
-                <TabsList>
-                  <TabsTrigger value="all">
-                    All Questions ({questions.length})
-                  </TabsTrigger>
-                  <TabsTrigger value="incorrect">
-                    Incorrect ({questions.length - evaluation.score})
-                  </TabsTrigger>
-                  <TabsTrigger value="correct">
-                    Correct ({evaluation.score})
-                  </TabsTrigger>
-                </TabsList>
+                  <TabsList className="h-auto self-start rounded-full border border-[#E2E8F0] bg-white p-1 shadow-xs sm:self-auto">
+                    <TabsTrigger
+                      value="all"
+                      className="rounded-full px-3.5 py-1.5 font-mono text-xs font-semibold text-[#52657A] data-[state=active]:bg-[#3674B5] data-[state=active]:text-white"
+                    >
+                      All ({questions.length})
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="incorrect"
+                      className="rounded-full px-3.5 py-1.5 font-mono text-xs font-semibold text-[#52657A] data-[state=active]:bg-[#3674B5] data-[state=active]:text-white"
+                    >
+                      Incorrect ({Math.max(0, questions.length - evaluation.score)})
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="correct"
+                      className="rounded-full px-3.5 py-1.5 font-mono text-xs font-semibold text-[#52657A] data-[state=active]:bg-[#3674B5] data-[state=active]:text-white"
+                    >
+                      Correct ({evaluation.score})
+                    </TabsTrigger>
+                  </TabsList>
+                </div>
 
                 {(["all", "incorrect", "correct"] as const).map((tabKey) => {
                   const filtered = questions
                     .map((q, idx) => ({ q, idx }))
                     .filter(({ q }) => {
-                      const isCorrect = userAnswers[q.id] === q.correct_option_index;
+                      const isCorrect =
+                        userAnswers[q.id] === q.correct_option_index;
                       if (tabKey === "incorrect") return !isCorrect;
                       if (tabKey === "correct") return isCorrect;
                       return true;
                     });
 
                   return (
-                    <TabsContent key={tabKey} value={tabKey} className="mt-4 space-y-4">
+                    <TabsContent key={tabKey} value={tabKey} className="space-y-4">
                       {filtered.length === 0 ? (
-                        <Card>
-                          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                        <Card className="rounded-2xl border border-[#E2E8F0] bg-white">
+                          <CardContent className="py-10 text-center text-sm text-[#52657A]">
                             No questions in this category.
                           </CardContent>
                         </Card>
                       ) : (
                         filtered.map(({ q, idx }) => {
                           const selectedIdx = userAnswers[q.id];
-                          const isCorrect = selectedIdx === q.correct_option_index;
+                          const isCorrect =
+                            selectedIdx === q.correct_option_index;
+                          const userAnswerText =
+                            selectedIdx !== undefined
+                              ? q.options[selectedIdx]
+                              : "Unanswered";
+                          const correctAnswerText =
+                            q.options[q.correct_option_index];
 
                           return (
-                            <Card key={q.id}>
-                              <CardHeader className="space-y-2">
+                            <Card
+                              key={q.id}
+                              className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]"
+                            >
+                              <CardContent className="space-y-4 pt-6">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <Badge variant="outline">Question {idx + 1}</Badge>
-                                    <Badge variant="secondary">{q.topic_title}</Badge>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <Badge variant="outline" className="gap-1">
-                                      <FileText className="size-3" />
-                                      Source: {q.citation}
-                                    </Badge>
-                                    {isCorrect ? (
-                                      <Badge className="gap-1 bg-emerald-600 text-white hover:bg-emerald-600">
-                                        <CheckCircle2 className="size-3" />
-                                        Correct
-                                      </Badge>
-                                    ) : (
-                                      <Badge variant="destructive" className="gap-1">
-                                        <XCircle className="size-3" />
-                                        Incorrect
-                                      </Badge>
-                                    )}
-                                  </div>
-                                </div>
-                                <CardTitle className="text-base leading-snug">
-                                  {q.question}
-                                </CardTitle>
-                              </CardHeader>
-                              <CardContent className="space-y-3">
-                                <div className="grid gap-2">
-                                  {q.options.map((option, optIdx) => {
-                                    const isUserChoice = selectedIdx === optIdx;
-                                    const isRightAnswer = q.correct_option_index === optIdx;
+                                  <span className="font-mono text-xs font-semibold text-[#52657A]">
+                                    Question {String(idx + 1).padStart(2, "0")}
+                                  </span>
 
-                                    let optionClasses =
-                                      "border-border bg-background text-foreground";
-                                    if (isRightAnswer) {
-                                      optionClasses =
-                                        "border-emerald-500 bg-emerald-500/10 text-foreground";
-                                    } else if (isUserChoice && !isCorrect) {
-                                      optionClasses =
-                                        "border-destructive bg-destructive/10 text-foreground";
-                                    }
+                                  {isCorrect ? (
+                                    <Badge className="gap-1 rounded-full bg-[#D1F8EF] px-3 py-0.5 text-xs font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
+                                      <CheckCircle2 className="size-3" />
+                                      Correct
+                                    </Badge>
+                                  ) : (
+                                    <Badge className="gap-1 rounded-full bg-rose-100 px-3 py-0.5 text-xs font-semibold text-rose-700 hover:bg-rose-100">
+                                      <XCircle className="size-3" />
+                                      Incorrect
+                                    </Badge>
+                                  )}
+                                </div>
+
+                                <h3 className="text-base font-bold leading-snug text-[#0F172A]">
+                                  {q.question}
+                                </h3>
+
+                                <div className="space-y-2">
+                                  {q.options.map((option, optIdx) => {
+                                    const letter = String.fromCharCode(65 + optIdx);
+                                    const isOptionCorrect = option === correctAnswerText;
+                                    const isUserSelected = option === userAnswerText;
+                                    const isUserIncorrect =
+                                      isUserSelected && !isOptionCorrect;
 
                                     return (
                                       <div
-                                        key={optIdx}
-                                        className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-sm ${optionClasses}`}
+                                        key={`${q.id}-opt-${optIdx}`}
+                                        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm transition-colors ${
+                                          isOptionCorrect
+                                            ? "border-emerald-400 bg-[#D1F8EF]/50 text-slate-900"
+                                            : isUserIncorrect
+                                              ? "border-rose-300 bg-rose-50/80 text-slate-900"
+                                              : "border-slate-200 bg-white text-slate-600"
+                                        }`}
                                       >
-                                        <span>
-                                          <strong className="mr-2">
-                                            {OPTION_LETTERS[optIdx]}.
-                                          </strong>
-                                          {option}
-                                        </span>
-                                        <div className="flex shrink-0 items-center gap-1.5">
-                                          {isUserChoice && (
-                                            <Badge variant="outline">Your Answer</Badge>
-                                          )}
-                                          {isRightAnswer && (
-                                            <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
-                                              Correct Answer
-                                            </Badge>
-                                          )}
+                                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                          <span
+                                            className={`flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                                              isOptionCorrect
+                                                ? "bg-emerald-600 text-white"
+                                                : isUserIncorrect
+                                                  ? "bg-rose-600 text-white"
+                                                  : "bg-slate-100 text-slate-600"
+                                            }`}
+                                          >
+                                            {letter}
+                                          </span>
+                                          <span className="break-words font-medium">
+                                            {option}
+                                          </span>
                                         </div>
+
+                                        {isOptionCorrect && isUserSelected && (
+                                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                            <CheckCircle2 className="size-3.5 text-emerald-600" />
+                                            Your Answer • Correct
+                                          </span>
+                                        )}
+
+                                        {isOptionCorrect && !isUserSelected && (
+                                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                            <CheckCircle2 className="size-3.5 text-emerald-600" />
+                                            Correct Answer
+                                          </span>
+                                        )}
+
+                                        {isUserIncorrect && (
+                                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                                            <XCircle className="size-3.5 text-rose-600" />
+                                            Your Answer
+                                          </span>
+                                        )}
                                       </div>
                                     );
                                   })}
                                 </div>
 
-                                {selectedIdx === undefined && (
-                                  <p className="text-xs font-medium text-destructive">
-                                    You did not answer this question.
+                                {/* Explanation Callout Box */}
+                                <div className="space-y-3 rounded-xl border border-[#E2E8F0] border-l-4 border-l-[#3674B5] bg-[#F4F8FB] p-4">
+                                  <p className="text-xs font-bold tracking-wide text-[#3674B5]">
+                                    Explanation
                                   </p>
-                                )}
-
-                                <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-                                  <p className="font-medium text-foreground">Explanation</p>
-                                  <p className="mt-1 text-muted-foreground">
+                                  <p className="whitespace-pre-line text-sm leading-relaxed text-[#0F172A]/90">
                                     {q.explanation}
                                   </p>
+                                  <div>
+                                    <span className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-[#52657A]">
+                                      Source: {q.citation}
+                                    </span>
+                                  </div>
                                 </div>
                               </CardContent>
                             </Card>
@@ -923,64 +1013,145 @@ function QuizPageContent() {
               </Tabs>
             </section>
           </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F4F8FB]">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        {isGenerating || isRetraining ? (
+          <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg text-[#0F172A]">
+                <Loader2 className="size-5 animate-spin text-[#3674B5]" />
+                {isRetraining
+                  ? "Generating Targeted Weak-Topic Retraining Quiz..."
+                  : sessionId
+                    ? "Loading Saved Quiz Review..."
+                    : "Generating Your Quiz Questions..."}
+              </CardTitle>
+              <CardDescription className="text-[#52657A]">
+                {sessionId && !isRetraining
+                  ? "Retrieving your completed quiz answers, topic breakdown, and explanations."
+                  : payload
+                    ? `Creating ${payload.questionCount} ${payload.difficulty} questions from "${payload.fileName}"`
+                    : "Preparing your study session..."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Skeleton className="h-8 w-3/4 rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+            </CardContent>
+          </Card>
+        ) : generationError ? (
+          <Card className="mx-auto max-w-xl rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-destructive">
+                <AlertTriangle className="size-5" />
+                {sessionId && !payload?.isRetrainMode
+                  ? "Unable to Load Quiz Session"
+                  : "Quiz Generation Failed"}
+              </CardTitle>
+              <CardDescription className="text-[#52657A]">
+                {generationError}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link href="/">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-xl border-[#E2E8F0]"
+                >
+                  <ArrowLeft className="size-4" />
+                  Back to Workspace
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
         ) : currentQuestion ? (
-          /* Phase A: Continuous Exam Simulation (Deferred Feedback) */
+          /* Phase A: Distraction-Free Active Quiz Simulation */
           <div className="space-y-6">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="secondary">{payload?.difficulty}</Badge>
-                  {payload?.isRetrainMode && (
-                    <Badge className="gap-1 bg-amber-500 text-white hover:bg-amber-500">
-                      <RotateCcw className="size-3" />
-                      Weak Topic Retrain
+            {/* Floating White Exam Header Bar + Slim 6px Progress Bar */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_8px_28px_rgba(54,116,181,0.06)] sm:px-5 sm:py-3 md:flex-nowrap">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <Link href="/" className="shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0 rounded-full border-[#E2E8F0] bg-[#F4F8FB] px-3.5 text-xs font-semibold text-[#52657A] hover:bg-white hover:text-[#0F172A]"
+                    >
+                      &larr; Exit
+                    </Button>
+                  </Link>
+
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <h1 className="truncate text-sm font-bold text-[#0F172A] sm:text-base">
+                      {payload?.fileName}
+                    </h1>
+                    <Badge className="shrink-0 rounded-full bg-[#D1F8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
+                      {isGuidedMode ? "Diagnostic Mode" : "Quiz Mode"} &bull;{" "}
+                      {payload?.difficulty}
                     </Badge>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    Exam Mode — Answers are revealed after submission
-                  </span>
+                    {payload?.isRetrainMode && (
+                      <Badge className="shrink-0 gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100">
+                        <RotateCcw className="size-3" />
+                        Weak Topic Retrain
+                      </Badge>
+                    )}
+                  </div>
                 </div>
-                <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
-                  {payload?.fileName}
-                </h1>
+
+                <div className="ml-auto flex shrink-0 items-center gap-2.5">
+                  <span className="shrink-0 whitespace-nowrap rounded-full border border-[#E2E8F0] bg-[#F4F8FB] px-3 py-1 font-mono text-xs font-semibold text-[#0F172A]">
+                    {String(currentIndex + 1).padStart(2, "0")} /{" "}
+                    {String(questions.length).padStart(2, "0")}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-9 shrink-0 whitespace-nowrap rounded-full bg-[#3674B5] px-4 text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                    onClick={handleSubmitClick}
+                  >
+                    Submit
+                  </Button>
+                </div>
               </div>
 
-              <Button type="button" onClick={handleSubmitClick}>
-                <ClipboardCheck className="size-4" />
-                Submit &amp; View Results
-              </Button>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  Question {currentIndex + 1} of {questions.length}
-                </span>
-                <span>
-                  {answeredCount} of {questions.length} answered ({progressPercentage}%)
-                </span>
+              {/* Slim 6px Progress Bar */}
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                <div
+                  className="h-full rounded-full bg-[#3674B5] transition-all duration-300"
+                  style={{ width: `${progressPercentage}%` }}
+                />
               </div>
-              <Progress value={progressPercentage} />
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-4">
-              {/* Active Question Card */}
-              <div className="space-y-4 lg:col-span-3">
-                <Card>
-                  <CardHeader className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Badge variant="outline">
-                        Question {currentIndex + 1}
-                      </Badge>
-                      <Badge variant="secondary">
-                        {currentQuestion.topic_title}
-                      </Badge>
-                    </div>
-                    <CardTitle className="text-lg leading-snug">
-                      {currentQuestion.question}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
+            <div className="grid gap-6 lg:grid-cols-[70%_1fr]">
+              {/* Left 70%: Active Question Card */}
+              <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                <CardContent className="space-y-6 p-4 sm:p-8">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded-full border border-[#E2E8F0] bg-[#F4F8FB] px-3 py-1 font-mono text-[11px] font-semibold tracking-wider text-[#52657A] uppercase">
+                      Question {String(currentIndex + 1).padStart(2, "0")}
+                    </span>
+                    <Badge className="rounded-full bg-[#D1F8EF] px-3 py-1 text-xs font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
+                      {currentQuestion.topic_title}
+                    </Badge>
+                  </div>
+
+                  <h2 className="text-lg font-bold leading-snug text-[#0F172A] sm:text-xl">
+                    {currentQuestion.question}
+                  </h2>
+
+                  <div className="space-y-3">
                     {currentQuestion.options.map((option, optIdx) => {
                       const isSelected = userAnswers[currentQuestion.id] === optIdx;
 
@@ -989,68 +1160,92 @@ function QuizPageContent() {
                           key={optIdx}
                           type="button"
                           onClick={() => handleSelectOption(currentQuestion.id, optIdx)}
-                          className={`flex w-full items-center gap-3.5 rounded-xl border p-4 text-left text-sm transition-all ${
+                          className={`flex w-full items-center justify-between gap-3.5 rounded-xl p-4 text-left text-sm transition-all ${
                             isSelected
-                              ? "border-primary bg-primary/10 ring-2 ring-primary/20"
-                              : "border-border bg-background hover:border-primary/40 hover:bg-muted/40"
+                              ? "border-2 border-[#3674B5] bg-[#D1F8EF]/35"
+                              : "border border-[#E2E8F0] bg-white hover:border-[#578FCA] hover:bg-[#F4F8FB]/60"
                           }`}
                         >
-                          <span
-                            className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
-                              isSelected
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-muted/50 text-foreground"
-                            }`}
-                          >
-                            {OPTION_LETTERS[optIdx]}
-                          </span>
-                          <span className="leading-relaxed">{option}</span>
+                          <div className="flex items-center gap-3.5">
+                            <span
+                              className={`flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                                isSelected
+                                  ? "bg-[#3674B5] text-white"
+                                  : "border border-[#E2E8F0] bg-[#F4F8FB] text-[#52657A]"
+                              }`}
+                            >
+                              {OPTION_LETTERS[optIdx]}
+                            </span>
+                            <span
+                              className={`leading-relaxed ${
+                                isSelected
+                                  ? "font-semibold text-[#0F172A]"
+                                  : "font-medium text-[#0F172A]"
+                              }`}
+                            >
+                              {option}
+                            </span>
+                          </div>
+
+                          {isSelected && (
+                            <CheckCircle2 className="size-5 shrink-0 text-[#3674B5]" />
+                          )}
                         </button>
                       );
                     })}
-                  </CardContent>
-                </Card>
+                  </div>
 
-                <div className="flex items-center justify-between">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={currentIndex === 0}
-                    onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-                  >
-                    <ArrowLeft className="size-4" />
-                    Previous
-                  </Button>
-
-                  {currentIndex < questions.length - 1 ? (
+                  <div className="flex items-center justify-between border-t border-[#E2E8F0] pt-5">
                     <Button
                       type="button"
-                      onClick={() =>
-                        setCurrentIndex((prev) =>
-                          Math.min(questions.length - 1, prev + 1)
-                        )
-                      }
+                      variant="outline"
+                      className="h-10 rounded-full border-[#E2E8F0] px-4 text-xs font-semibold text-[#52657A] hover:bg-[#F4F8FB] hover:text-[#0F172A]"
+                      disabled={currentIndex === 0}
+                      onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
                     >
-                      Next
-                      <ArrowRight className="size-4" />
+                      <ArrowLeft className="size-3.5" />
+                      Previous
                     </Button>
-                  ) : (
-                    <Button type="button" onClick={handleSubmitClick}>
-                      <ClipboardCheck className="size-4" />
-                      Submit &amp; View Results
-                    </Button>
-                  )}
-                </div>
-              </div>
 
-              {/* Question Number Grid Navigator */}
-              <div className="lg:col-span-1">
-                <Card className="sticky top-24">
+                    {currentIndex < questions.length - 1 ? (
+                      <Button
+                        type="button"
+                        className="h-10 rounded-full bg-[#3674B5] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                        onClick={() =>
+                          setCurrentIndex((prev) =>
+                            Math.min(questions.length - 1, prev + 1)
+                          )
+                        }
+                      >
+                        Next Question
+                        <ArrowRight className="size-3.5" />
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        className="h-10 rounded-full bg-[#3674B5] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                        onClick={handleSubmitClick}
+                      >
+                        <ClipboardCheck className="size-3.5" />
+                        Submit
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Right 30%: Sticky Question Navigator */}
+              <div>
+                <Card className="sticky top-6 rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
                   <CardHeader className="pb-3">
-                    <CardTitle className="text-base">Question Navigator</CardTitle>
-                    <CardDescription>
-                      Jump to any question to review or change your answer.
-                    </CardDescription>
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="text-sm font-bold text-[#0F172A]">
+                        Question Navigator
+                      </CardTitle>
+                      <span className="font-mono text-xs font-semibold text-[#52657A]">
+                        {answeredCount} / {questions.length}
+                      </span>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="grid grid-cols-5 gap-2">
@@ -1063,14 +1258,12 @@ function QuizPageContent() {
                             key={q.id}
                             type="button"
                             onClick={() => setCurrentIndex(idx)}
-                            className={`flex h-9 items-center justify-center rounded-md border text-xs font-semibold transition-all ${
+                            className={`flex h-9 items-center justify-center rounded-xl border font-mono text-xs font-semibold transition-all ${
                               isCurrent
-                                ? "ring-2 ring-primary ring-offset-1"
-                                : ""
-                            } ${
-                              isAnswered
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-background text-muted-foreground hover:bg-muted"
+                                ? "border-[#3674B5] bg-[#3674B5] text-white shadow-xs"
+                                : isAnswered
+                                  ? "border-[#A1E3F9] bg-[#D1F8EF] text-[#3674B5]"
+                                  : "border-[#E2E8F0] bg-[#F4F8FB] text-[#52657A] hover:border-[#578FCA]"
                             }`}
                           >
                             {idx + 1}
@@ -1079,14 +1272,18 @@ function QuizPageContent() {
                       })}
                     </div>
 
-                    <div className="flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3 text-[11px] font-medium text-[#52657A]">
                       <span className="flex items-center gap-1.5">
-                        <span className="size-2.5 rounded-xs bg-primary" />
-                        Answered ({answeredCount})
+                        <span className="size-2.5 rounded-full bg-[#D1F8EF] ring-1 ring-[#A1E3F9]" />
+                        Answered
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="size-2.5 rounded-xs border border-border bg-background" />
-                        Unanswered ({questions.length - answeredCount})
+                        <span className="size-2.5 rounded-full bg-[#3674B5]" />
+                        Current
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full border border-[#CBD5E1] bg-[#F4F8FB]" />
+                        Unanswered
                       </span>
                     </div>
                   </CardContent>
@@ -1095,25 +1292,29 @@ function QuizPageContent() {
             </div>
 
             <Dialog open={isSubmitDialogOpen} onOpenChange={setIsSubmitDialogOpen}>
-              <DialogContent className="sm:max-w-md">
+              <DialogContent className="rounded-2xl border-[#E2E8F0] bg-white sm:max-w-md">
                 <DialogHeader>
-                  <DialogTitle>Submit Incomplete Exam?</DialogTitle>
-                  <DialogDescription>
-                    You have answered {answeredCount} of {questions.length} questions.{" "}
-                    {questions.length - answeredCount} question(s) are still unanswered
-                    and will be marked incorrect if you submit now.
+                  <DialogTitle className="text-[#0F172A]">
+                    Submit Incomplete Quiz?
+                  </DialogTitle>
+                  <DialogDescription className="text-[#52657A]">
+                    You have answered {answeredCount} of {questions.length}{" "}
+                    questions. {questions.length - answeredCount} question(s) are
+                    still unanswered and will be marked incorrect if you submit now.
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
                   <Button
                     type="button"
                     variant="outline"
+                    className="rounded-xl border-[#E2E8F0]"
                     onClick={() => setIsSubmitDialogOpen(false)}
                   >
-                    Continue Exam
+                    Continue Quiz
                   </Button>
                   <Button
                     type="button"
+                    className="rounded-xl bg-[#3674B5] text-white hover:bg-[#2B5D94]"
                     onClick={() => void finalizeAndSaveQuiz()}
                   >
                     Submit &amp; View Results
@@ -1130,21 +1331,20 @@ function QuizPageContent() {
 
 function QuizPageFallback() {
   return (
-    <div className="min-h-screen bg-muted/20">
-      <Navbar />
+    <div className="min-h-screen bg-[#F4F8FB]">
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
-        <Card>
+        <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Loader2 className="size-5 animate-spin text-primary" />
+            <CardTitle className="flex items-center gap-2 text-lg text-[#0F172A]">
+              <Loader2 className="size-5 animate-spin text-[#3674B5]" />
               Loading Quiz Workspace...
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-[#52657A]">
               Preparing your study session and answer review.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Skeleton className="h-8 w-3/4" />
+            <Skeleton className="h-8 w-3/4 rounded-xl" />
             <Skeleton className="h-14 w-full rounded-xl" />
             <Skeleton className="h-14 w-full rounded-xl" />
             <Skeleton className="h-14 w-full rounded-xl" />

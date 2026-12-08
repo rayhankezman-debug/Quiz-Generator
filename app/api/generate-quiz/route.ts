@@ -75,7 +75,7 @@ const QUIZ_GENERATION_SCHEMA = {
           explanation: {
             type: Type.STRING,
             description:
-              "Clear English explanation of why the correct option is right based on the document.",
+              "Detailed, student-friendly tutor-style explanation in English (3-5 sentences) structured into 3 short paragraphs separated by double newlines (\\n\\n): Core Concept (why the correct answer is right), Practical Example / Analogy (a concrete real-world example or analogy), and Why Other Options Are Incorrect (why the main distractors are wrong).",
           },
           sourceReference: {
             type: Type.STRING,
@@ -134,7 +134,10 @@ Strict Requirements:
 3. Each question MUST have "topicId" matching one of the exact "id" values listed above and "topicTitle" matching its title.
 4. Each question MUST have strictly 4 distinct options in "options" (no duplicate options, no "All of the above" / "None of the above" unless genuinely appropriate, prefer 4 concrete choices).
 5. "correctIndex" MUST be 0, 1, 2, or 3 corresponding to the single correct option.
-6. "explanation" MUST clearly explain why the correct answer is right using facts from the document.
+6. "explanation" MUST be a clear, encouraging, tutor-style explanation (3-5 sentences total) formatted into 3 distinct parts separated by double newlines (\\n\\n):
+   - Core Concept: Explain in approachable, student-friendly language why the correct answer is right based on the document (avoid dry single-sentence definitions or verbatim copy-pasting).
+   - Practical Example / Analogy: Give a brief, concrete real-world example or analogy to help the student grasp the concept intuitively.
+   - Why Other Options Are Incorrect: Briefly explain why the main incorrect options (distractors) are wrong so the student avoids common misconceptions.
 7. "sourceReference" MUST cite the exact page or slide number (e.g., "Page 14" or "Slide 8").`;
 }
 

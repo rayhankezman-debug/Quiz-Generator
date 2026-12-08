@@ -3,9 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, GraduationCap, LogOut, User } from "lucide-react";
+import {
+  History,
+  LayoutGrid,
+  LogOut,
+} from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { LogoutConfirmDialog } from "@/components/layout/LogoutConfirmDialog";
 import { createClient } from "@/lib/supabase/client";
 
 interface NavbarProps {
@@ -26,6 +31,7 @@ export function Navbar({ userName, userEmail }: NavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isLogoutDialogOpen, setIsLogoutDialogOpen] = useState(false);
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -42,71 +48,179 @@ export function Navbar({ userName, userEmail }: NavbarProps) {
   const displayName = userName?.trim() || userEmail || "Student";
   const initials = getInitials(userName, userEmail);
 
-  return (
-    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <div className="flex items-center gap-6">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 font-semibold tracking-tight text-foreground"
-          >
-            <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <GraduationCap className="size-5" />
-            </div>
-            <span className="text-lg">StudyPulse AI</span>
-          </Link>
+  const isWorkspaceActive = pathname === "/" || pathname === "/quiz";
+  const isHistoryActive = pathname === "/history";
+  const isProfileActive = pathname === "/profile";
 
-          <nav className="flex items-center gap-1">
+  const navItems = [
+    {
+      label: "Workspace",
+      href: "/",
+      icon: LayoutGrid,
+      active: isWorkspaceActive,
+    },
+    {
+      label: "Study History",
+      href: "/history",
+      icon: History,
+      active: isHistoryActive,
+    },
+  ];
+
+  return (
+    <>
+      {/* Desktop Left Sidebar (240px) */}
+      <aside className="hidden md:flex md:w-[240px] md:shrink-0 md:flex-col md:border-r md:border-[#E2E8F0] md:bg-white md:sticky md:top-0 md:h-screen">
+        <div className="flex h-full flex-col justify-between p-4">
+          <div className="space-y-6">
+            {/* Brand Logo */}
             <Link
               href="/"
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                pathname === "/"
-                  ? "bg-muted text-foreground"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              }`}
+              className="flex items-center gap-2.5 px-2 py-1.5 text-[#0F172A] transition-opacity hover:opacity-90"
             >
-              <BookOpen className="size-4" />
-              Workspace
+              <div className="flex size-9 items-center justify-center rounded-xl border border-slate-100 bg-white p-1 shadow-xs">
+                <img
+                  src="/logo.jpg"
+                  alt="StudyPulse AI Logo"
+                  className="size-full object-contain mix-blend-multiply"
+                />
+              </div>
+              <span className="text-[16px] font-bold tracking-tight">
+                StudyPulse AI
+              </span>
             </Link>
+
+            {/* Navigation Links */}
+            <nav className="space-y-1.5">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${item.active
+                      ? "bg-[#D1F8EF] font-semibold text-[#3674B5]"
+                      : "font-medium text-[#52657A] hover:bg-[#F4F8FB] hover:text-[#0F172A]"
+                      }`}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Compact Bottom User Profile & Logout Card */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
             <Link
               href="/profile"
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                pathname === "/profile"
-                  ? "bg-muted text-foreground"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              }`}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-0.5 transition-colors hover:bg-white/80"
             >
-              <User className="size-4" />
-              Profile
+              <Avatar className="size-8 shrink-0 bg-[#3674B5] text-white">
+                <AvatarFallback className="bg-[#3674B5] text-xs font-bold text-white">
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-[#0F172A]">
+                  {displayName}
+                </p>
+                <p className="flex items-center gap-1 text-[11px] font-medium text-[#52657A]">
+                  <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="truncate">Face ID Active</span>
+                </p>
+              </div>
             </Link>
-          </nav>
-        </div>
 
-        <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              title="Logout"
+              aria-label="Logout"
+              className="size-8 shrink-0 rounded-lg text-[#52657A] hover:bg-white hover:text-[#0F172A]"
+              disabled={isLoggingOut}
+              onClick={() => setIsLogoutDialogOpen(true)}
+            >
+              <LogOut className="size-4" />
+            </Button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="sticky top-0 z-40 w-full border-b border-[#E2E8F0] bg-white/95 backdrop-blur-xs md:hidden">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
           <Link
-            href="/profile"
-            className="hidden items-center gap-2.5 rounded-full py-1 pr-3 pl-1 transition-colors hover:bg-muted/60 sm:flex"
+            href="/"
+            className="flex shrink-0 items-center gap-2 font-bold tracking-tight text-[#0F172A]"
           >
-            <Avatar size="default">
-              <AvatarFallback>{initials}</AvatarFallback>
-            </Avatar>
-            <span className="max-w-36 truncate text-sm font-medium text-foreground">
-              {displayName}
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-slate-100 bg-white p-1 shadow-xs">
+              <img
+                src="/logo.jpg"
+                alt="StudyPulse AI Logo"
+                className="size-full object-contain mix-blend-multiply"
+              />
+            </div>
+            <span className="whitespace-nowrap text-sm font-bold sm:text-base">
+              StudyPulse AI
             </span>
           </Link>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isLoggingOut}
-            onClick={() => void handleLogout()}
-          >
-            <LogOut className="size-4" />
-            <span>{isLoggingOut ? "Signing out..." : "Logout"}</span>
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Link
+              href="/"
+              className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold ${
+                isWorkspaceActive
+                  ? "bg-[#D1F8EF] text-[#3674B5]"
+                  : "text-[#52657A]"
+              }`}
+            >
+              Workspace
+            </Link>
+            <Link
+              href="/history"
+              className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold ${
+                isHistoryActive
+                  ? "bg-[#D1F8EF] text-[#3674B5]"
+                  : "text-[#52657A]"
+              }`}
+            >
+              History
+            </Link>
+            <Link
+              href="/profile"
+              aria-label="Profile"
+              className={`flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-opacity hover:opacity-80 ${
+                isProfileActive
+                  ? "bg-[#3674B5] text-white ring-2 ring-[#D1F8EF]"
+                  : "bg-[#3674B5] text-white"
+              }`}
+            >
+              {initials}
+            </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Logout"
+              className="size-8 shrink-0 text-[#52657A] hover:text-[#0F172A]"
+              disabled={isLoggingOut}
+              onClick={() => setIsLogoutDialogOpen(true)}
+            >
+              <LogOut className="size-4" />
+            </Button>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <LogoutConfirmDialog
+        open={isLogoutDialogOpen}
+        onOpenChange={setIsLogoutDialogOpen}
+        isLoading={isLoggingOut}
+        onConfirm={handleLogout}
+      />
+    </>
   );
 }

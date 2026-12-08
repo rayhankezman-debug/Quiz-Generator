@@ -8,23 +8,21 @@ import {
   type DragEvent,
 } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  Calendar,
-  FileText,
-  History,
+  Award,
+  BookCheck,
   Loader2,
   Play,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
+  Target,
+  TrendingUp,
   UploadCloud,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
+import { DiagnosticQuizWizard } from "@/components/study/DiagnosticQuizWizard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,17 +34,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
 import type {
   ExtractedTopic,
@@ -104,18 +95,6 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function hasWeakTopic(session: QuizSessionHistory): boolean {
-  if (Array.isArray(session.weak_topic_ids) && session.weak_topic_ids.length > 0) {
-    return true;
-  }
-  if (Array.isArray(session.topic_performance)) {
-    return session.topic_performance.some(
-      (topic) => topic.needs_review || topic.accuracy < 70
-    );
-  }
-  return false;
-}
-
 export default function WorkspacePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -124,12 +103,6 @@ export default function WorkspacePage() {
     UserProfile,
     "id" | "email" | "full_name"
   > | null>(null);
-  const [history, setHistory] = useState<QuizSessionHistory[]>([]);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
-  const [sessionToDelete, setSessionToDelete] =
-    useState<QuizSessionHistory | null>(null);
-  const [isDeletingSession, setIsDeletingSession] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -140,6 +113,14 @@ export default function WorkspacePage() {
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
   const [questionCount, setQuestionCount] = useState<QuizQuestionCount>(10);
   const [difficulty, setDifficulty] = useState<QuizDifficulty>("Medium");
+
+  const [analyticsStats, setAnalyticsStats] = useState({
+    totalQuizzes: 0,
+    averageScore: 0,
+    weakTopicsCount: 0,
+  });
+  const [sessionAccuracies, setSessionAccuracies] = useState<number[]>([]);
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,7 +140,7 @@ export default function WorkspacePage() {
           return;
         }
 
-        const [profileResult, historyResult] = await Promise.all([
+        const [profileResult, sessionsResult] = await Promise.all([
           supabase
             .from("profiles")
             .select("id, email, full_name")
@@ -167,10 +148,9 @@ export default function WorkspacePage() {
             .single(),
           supabase
             .from("quiz_sessions")
-            .select("*")
+            .select("id, accuracy_percentage, weak_topic_ids")
             .eq("user_id", user.id)
-            .order("created_at", { ascending: false })
-            .limit(10),
+            .order("created_at", { ascending: true }),
         ]);
 
         if (cancelled) return;
@@ -187,12 +167,44 @@ export default function WorkspacePage() {
           });
         }
 
-        if (!historyResult.error && Array.isArray(historyResult.data)) {
-          setHistory(historyResult.data as QuizSessionHistory[]);
+        if (!sessionsResult.error && Array.isArray(sessionsResult.data)) {
+          const sessions = sessionsResult.data as Pick<
+            QuizSessionHistory,
+            "id" | "accuracy_percentage" | "weak_topic_ids"
+          >[];
+
+          const totalQuizzes = sessions.length;
+          const averageScore =
+            totalQuizzes > 0
+              ? Math.round(
+                  sessions.reduce(
+                    (sum, item) => sum + (item.accuracy_percentage ?? 0),
+                    0
+                  ) / totalQuizzes
+                )
+              : 0;
+
+          const uniqueWeakTopics = new Set<string>();
+          sessions.forEach((session) => {
+            (session.weak_topic_ids ?? []).forEach((topicId) => {
+              uniqueWeakTopics.add(topicId);
+            });
+          });
+
+          setAnalyticsStats({
+            totalQuizzes,
+            averageScore,
+            weakTopicsCount: uniqueWeakTopics.size,
+          });
+          setSessionAccuracies(
+            sessions.map((item) => Math.round(item.accuracy_percentage ?? 0))
+          );
         }
+      } catch {
+        // Ignore transient profile or analytics load errors.
       } finally {
         if (!cancelled) {
-          setIsLoadingHistory(false);
+          setIsLoadingAnalytics(false);
         }
       }
     }
@@ -337,315 +349,348 @@ export default function WorkspacePage() {
     setUploadError(null);
   };
 
-  const handleDeleteSession = async () => {
-    if (!sessionToDelete) return;
-
-    setIsDeletingSession(true);
-    setHistoryError(null);
-
-    try {
-      const supabase = createClient();
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError || !user) {
-        throw new Error("Your session expired. Please sign in again.");
-      }
-
-      const { error: deleteError } = await supabase
-        .from("quiz_sessions")
-        .delete()
-        .eq("id", sessionToDelete.id)
-        .eq("user_id", user.id);
-
-      if (deleteError) {
-        throw new Error(deleteError.message);
-      }
-
-      setHistory((prev) =>
-        prev.filter((item) => item.id !== sessionToDelete.id)
-      );
-      setSessionToDelete(null);
-    } catch (err) {
-      setHistoryError(
-        err instanceof Error
-          ? err.message
-          : "Unable to delete this study session. Please try again."
-      );
-    } finally {
-      setIsDeletingSession(false);
-    }
-  };
-
   const allSelected =
     extraction !== null &&
     extraction.topics.length > 0 &&
     selectedTopicIds.length === extraction.topics.length;
 
+  const firstName =
+    profile?.full_name?.trim().split(/\s+/)[0] || null;
+
+  const trendPoints = sessionAccuracies.slice(-7);
+  const chartWidth = 640;
+  const chartHeight = 170;
+  const chartPadX = 16;
+  const chartPadY = 16;
+  const usableW = chartWidth - chartPadX * 2;
+  const usableH = chartHeight - chartPadY * 2;
+
+  const svgCoords = trendPoints.map((val, idx) => {
+    const x =
+      trendPoints.length <= 1
+        ? chartWidth / 2
+        : chartPadX + (idx / (trendPoints.length - 1)) * usableW;
+    const clamped = Math.max(0, Math.min(100, val));
+    const y = chartPadY + ((100 - clamped) / 100) * usableH;
+    return { x, y, val: clamped };
+  });
+
+  const linePath =
+    svgCoords.length > 0
+      ? svgCoords
+          .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x} ${pt.y}`)
+          .join(" ")
+      : "";
+  const areaPath =
+    svgCoords.length > 1
+      ? `${linePath} L ${svgCoords[svgCoords.length - 1].x} ${
+          chartHeight - chartPadY
+        } L ${svgCoords[0].x} ${chartHeight - chartPadY} Z`
+      : "";
+
   return (
-    <div className="min-h-screen bg-muted/20">
+    <div className="min-h-screen bg-[#F4F8FB] md:flex">
       <Navbar userName={profile?.full_name} userEmail={profile?.email} />
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+      <main className="min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-5 md:px-8 md:py-8">
+        <div className="mx-auto max-w-6xl space-y-7">
         {!extraction ? (
           <>
-            {/* View A: Upload & Recent Study History */}
-            <section className="space-y-4">
-              <div className="space-y-1">
-                <h1 className="text-2xl font-bold tracking-tight">Study Workspace</h1>
-                <p className="text-sm text-muted-foreground">
-                  Upload a PDF, Word document, or PowerPoint deck (up to 50 MB) to extract
-                  key topics and generate an exam-mode quiz.
-                </p>
+            {/* View A: Greeting Header + Mode Switcher + Recent Study Sessions */}
+            <Tabs defaultValue="upload" className="space-y-6">
+              <div className="flex flex-col items-start gap-3 md:flex-row md:items-center md:justify-between">
+                <div className="space-y-1">
+                  <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-[28px]">
+                    {firstName ? `Welcome back, ${firstName}` : "Study Workspace"}
+                  </h1>
+                  <p className="text-sm text-[#52657A]">
+                    Calibrate your next study session or analyze course materials
+                    with live NLP difficulty scoring.
+                  </p>
+                </div>
+
+                <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-xs md:inline-flex md:w-auto">
+                  <TabsTrigger
+                    value="upload"
+                    className="rounded-lg px-4 py-2 text-xs font-semibold text-[#52657A] data-[state=active]:bg-[#3674B5] data-[state=active]:text-white data-[state=active]:shadow-xs"
+                  >
+                    Upload Document
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="diagnostic"
+                    className="rounded-lg px-4 py-2 text-xs font-semibold text-[#52657A] data-[state=active]:bg-[#3674B5] data-[state=active]:text-white data-[state=active]:shadow-xs"
+                  >
+                    Diagnostic Quiz (NLP)
+                  </TabsTrigger>
+                </TabsList>
               </div>
 
-              {uploadError && (
-                <Alert variant="destructive">
-                  <AlertTriangle className="size-4" />
-                  <AlertTitle>Upload Error</AlertTitle>
-                  <AlertDescription>{uploadError}</AlertDescription>
-                </Alert>
-              )}
-
-              {isAnalyzing ? (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-lg">
-                      <Loader2 className="size-5 animate-spin text-primary" />
-                      Analyzing &ldquo;{analyzingFileName}&rdquo;...
-                    </CardTitle>
-                    <CardDescription>
-                      Extracting 5–10 key study topics with page and slide citations. This
-                      may take a moment for larger files.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Skeleton className="h-28 rounded-xl" />
-                      <Skeleton className="h-28 rounded-xl" />
-                      <Skeleton className="h-28 rounded-xl" />
-                      <Skeleton className="h-28 rounded-xl" />
-                    </div>
-                  </CardContent>
-                </Card>
-              ) : (
-                <Card
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDragging(true);
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault();
-                    setIsDragging(false);
-                  }}
-                  onDrop={handleDrop}
-                  className={`border-2 border-dashed transition-colors ${
-                    isDragging
-                      ? "border-primary bg-primary/5"
-                      : "border-border hover:border-primary/50"
-                  }`}
-                >
-                  <CardContent className="flex flex-col items-center justify-center gap-4 py-12 text-center">
-                    <div className="flex size-14 items-center justify-center rounded-full bg-primary/10 text-primary">
-                      <UploadCloud className="size-7" />
-                    </div>
-
-                    <div className="space-y-1">
-                      <h2 className="text-lg font-semibold">
-                        Drag and drop your study material here
-                      </h2>
-                      <p className="text-sm text-muted-foreground">
-                        Supports <span className="font-medium">.pdf</span>,{" "}
-                        <span className="font-medium">.docx</span>, and{" "}
-                        <span className="font-medium">.pptx</span> files up to 50 MB
-                      </p>
-                    </div>
-
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".pdf,.docx,.pptx"
-                      onChange={handleFileInputChange}
-                      className="hidden"
-                    />
-
-                    <Button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Sparkles className="size-4" />
-                      Choose Document
-                    </Button>
-                  </CardContent>
-                </Card>
-              )}
-            </section>
-
-            <section className="space-y-4">
-              <div className="flex items-center gap-2">
-                <History className="size-5 text-muted-foreground" />
-                <h2 className="text-lg font-semibold tracking-tight">
-                  Recent Study History
-                </h2>
-              </div>
-
-              {isLoadingHistory ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Skeleton className="h-24 rounded-xl" />
-                  <Skeleton className="h-24 rounded-xl" />
-                </div>
-              ) : history.length === 0 ? (
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-                    <BookOpen className="size-8 text-muted-foreground/60" />
-                    <p className="text-sm font-medium">No quiz sessions yet</p>
-                    <p className="text-xs text-muted-foreground">
-                      Upload a document above to extract topics and take your first quiz.
-                    </p>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {history.map((session) => {
-                    const needsReview = hasWeakTopic(session);
-                    const accuracy = Math.round(session.accuracy_percentage ?? 0);
-
-                    return (
-                      <Link
-                        key={session.id}
-                        href={`/quiz?sessionId=${encodeURIComponent(session.id)}`}
-                        className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      >
-                        <Card className="h-full transition-all duration-150 group-hover:border-primary/50 group-hover:bg-muted/30 group-hover:shadow-sm">
-                          <CardContent className="flex items-start justify-between gap-4 pt-5">
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex items-center gap-2">
-                                <FileText className="size-4 shrink-0 text-primary" />
-                                <p className="truncate font-medium transition-colors group-hover:text-primary">
-                                  {session.document_name}
-                                </p>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                <span className="flex items-center gap-1.5">
-                                  <Calendar className="size-3.5" />
-                                  {new Date(session.created_at).toLocaleDateString(
-                                    "en-US",
-                                    {
-                                      year: "numeric",
-                                      month: "short",
-                                      day: "numeric",
-                                    }
-                                  )}
-                                </span>
-                                <Badge
-                                  variant="outline"
-                                  className="gap-1 text-[11px] font-medium text-muted-foreground transition-colors group-hover:border-primary/40 group-hover:text-primary"
-                                >
-                                  View Review
-                                  <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
-                                </Badge>
-                              </div>
-                            </div>
-
-                            <div className="flex shrink-0 items-start gap-2">
-                              <div className="flex flex-col items-end gap-1.5">
-                                <Badge variant="secondary">
-                                  {session.score}/{session.total_questions} ({accuracy}%)
-                                </Badge>
-                                {needsReview && (
-                                  <Badge variant="destructive" className="gap-1">
-                                    <AlertTriangle className="size-3" />
-                                    Needs Review
-                                  </Badge>
-                                )}
-                              </div>
-
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Delete ${session.document_name} session`}
-                                title="Delete study session"
-                                className="size-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setHistoryError(null);
-                                  setSessionToDelete(session);
-                                }}
-                              >
-                                <Trash2 className="size-4" />
-                              </Button>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      </Link>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <Dialog
-              open={sessionToDelete !== null}
-              onOpenChange={(open) => {
-                if (!open && !isDeletingSession) {
-                  setSessionToDelete(null);
-                  setHistoryError(null);
-                }
-              }}
-            >
-              <DialogContent className="sm:max-w-md">
-                <DialogHeader>
-                  <DialogTitle>Delete Study Session?</DialogTitle>
-                  <DialogDescription>
-                    This will permanently remove this quiz session
-                    {sessionToDelete?.document_name
-                      ? ` ("${sessionToDelete.document_name}")`
-                      : ""}{" "}
-                    from your study history.
-                  </DialogDescription>
-                </DialogHeader>
-
-                {historyError && (
-                  <Alert variant="destructive">
+              <TabsContent value="upload" className="mt-0 space-y-4">
+                {uploadError && (
+                  <Alert variant="destructive" className="rounded-xl">
                     <AlertTriangle className="size-4" />
-                    <AlertDescription>{historyError}</AlertDescription>
+                    <AlertTitle>Upload Error</AlertTitle>
+                    <AlertDescription>{uploadError}</AlertDescription>
                   </Alert>
                 )}
 
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={isDeletingSession}
-                    onClick={() => {
-                      setSessionToDelete(null);
-                      setHistoryError(null);
+                {isAnalyzing ? (
+                  <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-lg text-[#0F172A]">
+                        <Loader2 className="size-5 animate-spin text-[#3674B5]" />
+                        Analyzing &ldquo;{analyzingFileName}&rdquo;...
+                      </CardTitle>
+                      <CardDescription className="text-[#52657A]">
+                        Extracting 5–10 key study topics with page and slide
+                        citations. This may take a moment for larger files.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Skeleton className="h-28 rounded-xl" />
+                        <Skeleton className="h-28 rounded-xl" />
+                        <Skeleton className="h-28 rounded-xl" />
+                        <Skeleton className="h-28 rounded-xl" />
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Card
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
                     }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                    }}
+                    onDrop={handleDrop}
+                    className={`rounded-2xl border-2 border-dashed bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)] transition-colors ${
+                      isDragging
+                        ? "border-[#3674B5] bg-[#D1F8EF]/20"
+                        : "border-[#CBD5E1] hover:border-[#578FCA]"
+                    }`}
                   >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={isDeletingSession}
-                    onClick={() => void handleDeleteSession()}
-                  >
-                    {isDeletingSession ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" />
-                        Deleting...
-                      </>
-                    ) : (
-                      "Delete"
-                    )}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+                    <CardContent className="flex flex-col items-center justify-center gap-4 py-12 text-center">
+                      <div className="flex size-14 items-center justify-center rounded-2xl bg-[#D1F8EF] text-[#3674B5]">
+                        <UploadCloud className="size-7" />
+                      </div>
+
+                      <div className="space-y-1">
+                        <h2 className="text-lg font-bold text-[#0F172A]">
+                          Drag and drop your study material here
+                        </h2>
+                        <p className="text-sm text-[#52657A]">
+                          Supports <span className="font-semibold">.pdf</span>,{" "}
+                          <span className="font-semibold">.docx</span>, and{" "}
+                          <span className="font-semibold">.pptx</span> files up to
+                          50 MB
+                        </p>
+                      </div>
+
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,.docx,.pptx"
+                        onChange={handleFileInputChange}
+                        className="hidden"
+                      />
+
+                      <Button
+                        type="button"
+                        className="h-11 rounded-xl bg-[#3674B5] px-6 font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Sparkles className="size-4" />
+                        Choose Document
+                      </Button>
+                    </CardContent>
+                  </Card>
+                )}
+              </TabsContent>
+
+              <TabsContent value="diagnostic" className="mt-0">
+                <DiagnosticQuizWizard />
+              </TabsContent>
+            </Tabs>
+
+            {/* Learning Progress & Analytics */}
+            <section className="space-y-4">
+              <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">
+                Learning Progress &amp; Analytics
+              </h2>
+
+              {isLoadingAnalytics ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+                    <Skeleton className="h-24 rounded-2xl" />
+                    <Skeleton className="h-24 rounded-2xl" />
+                    <Skeleton className="h-24 rounded-2xl" />
+                  </div>
+                  <Skeleton className="h-56 rounded-2xl" />
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Row 1: 3-Column KPI Bento Grid */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+                    <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                      <CardContent className="flex items-start justify-between p-5">
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-medium text-[#52657A]">
+                            Total Quizzes Taken
+                          </p>
+                          <p className="font-mono text-2xl font-bold text-[#0F172A]">
+                            {analyticsStats.totalQuizzes}
+                          </p>
+                        </div>
+                        <div className="flex size-9 items-center justify-center rounded-full bg-[#D1F8EF] text-[#3674B5]">
+                          <BookCheck className="size-4" />
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                      <CardContent className="flex items-start justify-between p-5">
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-medium text-[#52657A]">
+                            Average Accuracy
+                          </p>
+                          <p className="font-mono text-2xl font-bold text-[#0F172A]">
+                            {analyticsStats.averageScore}%
+                          </p>
+                        </div>
+                        <div className="flex size-9 items-center justify-center rounded-full bg-[#D1F8EF] text-[#3674B5]">
+                          <Award className="size-4" />
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                      <CardContent className="flex items-start justify-between p-5">
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-medium text-[#52657A]">
+                            Weak Topics Flagged
+                          </p>
+                          <p className="font-mono text-2xl font-bold text-[#0F172A]">
+                            {analyticsStats.weakTopicsCount}
+                          </p>
+                        </div>
+                        <div className="flex size-9 items-center justify-center rounded-full bg-[#D1F8EF] text-[#3674B5]">
+                          <Target className="size-4" />
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
+
+                  {/* Row 2: Accuracy Trend Over Time Card */}
+                  <Card className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
+                    <CardHeader className="pb-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <CardTitle className="flex items-center gap-2 text-base font-bold text-[#0F172A]">
+                            <TrendingUp className="size-4 text-[#3674B5]" />
+                            Accuracy Trend Over Time
+                          </CardTitle>
+                          <CardDescription className="text-xs text-[#52657A]">
+                            Last {trendPoints.length} completed study{" "}
+                            {trendPoints.length === 1 ? "session" : "sessions"}
+                          </CardDescription>
+                        </div>
+                        {trendPoints.length > 0 && (
+                          <Badge className="rounded-full bg-[#3674B5] px-2.5 py-0.5 font-mono text-xs font-semibold text-white hover:bg-[#3674B5]">
+                            Latest: {trendPoints[trendPoints.length - 1]}%
+                          </Badge>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {trendPoints.length === 0 ? (
+                        <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-[#E2E8F0] bg-[#F4F8FB]/60 text-xs text-[#52657A]">
+                          Complete quizzes above to visualize your accuracy trend
+                          over time.
+                        </div>
+                      ) : (
+                        <div className="w-full overflow-hidden rounded-xl bg-[#F4F8FB]/50 p-3">
+                          <svg
+                            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                            className="h-44 w-full"
+                            role="img"
+                            aria-label="Quiz accuracy trend chart"
+                          >
+                            <defs>
+                              <linearGradient
+                                id="workspaceAccuracyAreaGradient"
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="1"
+                              >
+                                <stop
+                                  offset="0%"
+                                  stopColor="#A1E3F9"
+                                  stopOpacity="0.55"
+                                />
+                                <stop
+                                  offset="100%"
+                                  stopColor="#A1E3F9"
+                                  stopOpacity="0.02"
+                                />
+                              </linearGradient>
+                            </defs>
+
+                            {[25, 50, 75, 100].map((tick) => {
+                              const y =
+                                chartPadY + ((100 - tick) / 100) * usableH;
+                              return (
+                                <line
+                                  key={tick}
+                                  x1={chartPadX}
+                                  y1={y}
+                                  x2={chartWidth - chartPadX}
+                                  y2={y}
+                                  stroke="#E2E8F0"
+                                  strokeDasharray="3 3"
+                                />
+                              );
+                            })}
+
+                            {areaPath && (
+                              <path
+                                d={areaPath}
+                                fill="url(#workspaceAccuracyAreaGradient)"
+                              />
+                            )}
+                            {linePath && (
+                              <path
+                                d={linePath}
+                                fill="none"
+                                stroke="#3674B5"
+                                strokeWidth="2.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )}
+
+                            {svgCoords.map((pt, idx) => (
+                              <circle
+                                key={idx}
+                                cx={pt.x}
+                                cy={pt.y}
+                                r="4.5"
+                                fill="#FFFFFF"
+                                stroke="#3674B5"
+                                strokeWidth="2.5"
+                              />
+                            ))}
+                          </svg>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            </section>
           </>
         ) : (
           /* View B: Topic Selection & Quiz Configuration */
@@ -653,14 +698,14 @@ export default function WorkspacePage() {
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <Badge variant="secondary">
+                  <Badge className="rounded-full bg-[#D1F8EF] px-2.5 py-0.5 text-xs font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
                     {extraction.documentType.toUpperCase()}
                   </Badge>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="font-mono text-xs text-[#52657A]">
                     {extraction.topics.length} key topics extracted
                   </span>
                 </div>
-                <h1 className="text-2xl font-bold tracking-tight">
+                <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
                   {extraction.documentName}
                 </h1>
               </div>
@@ -668,6 +713,7 @@ export default function WorkspacePage() {
               <Button
                 type="button"
                 variant="outline"
+                className="rounded-xl border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F4F8FB]"
                 onClick={handleResetToUpload}
               >
                 <ArrowLeft className="size-4" />
@@ -679,7 +725,7 @@ export default function WorkspacePage() {
               {/* Extracted Topics List */}
               <div className="space-y-4 lg:col-span-2">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-semibold">
+                  <h2 className="text-lg font-bold text-[#0F172A]">
                     Select Topics to Study ({selectedTopicIds.length}/
                     {extraction.topics.length})
                   </h2>
@@ -687,6 +733,7 @@ export default function WorkspacePage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="rounded-xl border-[#E2E8F0] bg-white text-xs font-semibold text-[#3674B5] hover:bg-[#D1F8EF]/40"
                     onClick={handleToggleAllTopics}
                   >
                     {allSelected ? "Deselect All" : "Select All"}
@@ -702,10 +749,10 @@ export default function WorkspacePage() {
                     return (
                       <Card
                         key={topic.id}
-                        className={`cursor-pointer transition-colors ${
+                        className={`cursor-pointer rounded-2xl border bg-white shadow-[0_4px_16px_rgba(54,116,181,0.04)] transition-all ${
                           isChecked
-                            ? "border-primary bg-primary/[0.02]"
-                            : "hover:border-muted-foreground/30"
+                            ? "border-[#3674B5] bg-[#D1F8EF]/15"
+                            : "border-[#E2E8F0] hover:border-[#578FCA]"
                         }`}
                         onClick={() => toggleTopic(topic.id)}
                       >
@@ -721,13 +768,15 @@ export default function WorkspacePage() {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <Label
                                 htmlFor={`topic-${topic.id}`}
-                                className="cursor-pointer text-base font-semibold"
+                                className="cursor-pointer text-base font-bold text-[#0F172A]"
                               >
                                 {topic.title}
                               </Label>
-                              <Badge variant="outline">{citation}</Badge>
+                              <Badge className="rounded-full bg-[#D1F8EF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#3674B5] hover:bg-[#D1F8EF]">
+                                {citation}
+                              </Badge>
                             </div>
-                            <p className="text-sm leading-relaxed text-muted-foreground">
+                            <p className="text-sm leading-relaxed text-[#52657A]">
                               {topic.summary}
                             </p>
                           </div>
@@ -740,19 +789,19 @@ export default function WorkspacePage() {
 
               {/* Quiz Configuration Panel */}
               <div className="lg:col-span-1">
-                <Card className="sticky top-24">
+                <Card className="sticky top-8 rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_8px_28px_rgba(54,116,181,0.06)]">
                   <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-lg">
-                      <SlidersHorizontal className="size-4" />
+                    <CardTitle className="flex items-center gap-2 text-lg font-bold text-[#0F172A]">
+                      <SlidersHorizontal className="size-4 text-[#3674B5]" />
                       Quiz Configuration
                     </CardTitle>
-                    <CardDescription>
+                    <CardDescription className="text-[#52657A]">
                       Customize your 4-option multiple-choice exam settings.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-6">
                     <div className="space-y-3">
-                      <Label className="text-sm font-medium">
+                      <Label className="text-xs font-semibold tracking-wide text-[#52657A] uppercase">
                         Question Count
                       </Label>
                       <RadioGroup
@@ -768,10 +817,10 @@ export default function WorkspacePage() {
                           <Label
                             key={count}
                             htmlFor={`count-${count}`}
-                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+                            className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 font-mono text-xs font-semibold transition-colors ${
                               questionCount === count
-                                ? "border-primary bg-primary/5"
-                                : "hover:bg-muted/50"
+                                ? "border-[#3674B5] bg-[#D1F8EF]/40 text-[#3674B5]"
+                                : "border-[#E2E8F0] bg-[#F4F8FB] text-[#52657A] hover:bg-white"
                             }`}
                           >
                             <RadioGroupItem
@@ -785,7 +834,7 @@ export default function WorkspacePage() {
                     </div>
 
                     <div className="space-y-3">
-                      <Label className="text-sm font-medium">
+                      <Label className="text-xs font-semibold tracking-wide text-[#52657A] uppercase">
                         Difficulty Level
                       </Label>
                       <RadioGroup
@@ -799,10 +848,10 @@ export default function WorkspacePage() {
                           <Label
                             key={level}
                             htmlFor={`difficulty-${level}`}
-                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+                            className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
                               difficulty === level
-                                ? "border-primary bg-primary/5"
-                                : "hover:bg-muted/50"
+                                ? "border-[#3674B5] bg-[#D1F8EF]/40 text-[#3674B5]"
+                                : "border-[#E2E8F0] bg-[#F4F8FB] text-[#52657A] hover:bg-white"
                             }`}
                           >
                             <RadioGroupItem
@@ -816,7 +865,7 @@ export default function WorkspacePage() {
                     </div>
 
                     {selectedTopicIds.length === 0 && (
-                      <Alert variant="destructive">
+                      <Alert variant="destructive" className="rounded-xl">
                         <AlertTriangle className="size-4" />
                         <AlertDescription>
                           Select at least one topic to start a quiz.
@@ -826,7 +875,7 @@ export default function WorkspacePage() {
 
                     <Button
                       type="button"
-                      className="w-full"
+                      className="h-11 w-full rounded-xl bg-[#3674B5] font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
                       size="lg"
                       disabled={selectedTopicIds.length === 0}
                       onClick={handleStartQuiz}
@@ -840,6 +889,7 @@ export default function WorkspacePage() {
             </div>
           </section>
         )}
+        </div>
       </main>
     </div>
   );

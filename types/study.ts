@@ -5,6 +5,8 @@
 
 export type SupportedDocumentType = "pdf" | "docx" | "pptx";
 
+export type QuizDocumentType = SupportedDocumentType | "AI_GUIDED_PATH";
+
 export type QuizDifficulty = "Easy" | "Medium" | "Hard";
 
 export type QuizQuestionCount = 5 | 10 | 15 | 20;
@@ -67,7 +69,7 @@ export interface QuizSessionHistory {
   id: string;
   user_id: string;
   document_name: string;
-  document_type: SupportedDocumentType;
+  document_type: QuizDocumentType;
   extracted_topics: ExtractedTopic[];
   quiz_config: QuizConfig;
   questions: QuizQuestion[];

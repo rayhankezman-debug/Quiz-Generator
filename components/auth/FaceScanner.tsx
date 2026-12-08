@@ -220,42 +220,42 @@ export function FaceScanner({
     switch (status) {
       case "loading_models":
         return (
-          <Badge variant="secondary" className="gap-1.5">
-            <Loader2 className="size-3 animate-spin" />
+          <Badge className="gap-1.5 rounded-full border border-[#E2E8F0] bg-white/95 px-3 py-1 text-xs font-semibold text-[#52657A] shadow-sm hover:bg-white/95">
+            <Loader2 className="size-3 animate-spin text-[#3674B5]" />
             Loading AI Models...
           </Badge>
         );
       case "requesting_camera":
         return (
-          <Badge variant="secondary" className="gap-1.5">
-            <Loader2 className="size-3 animate-spin" />
+          <Badge className="gap-1.5 rounded-full border border-[#E2E8F0] bg-white/95 px-3 py-1 text-xs font-semibold text-[#52657A] shadow-sm hover:bg-white/95">
+            <Loader2 className="size-3 animate-spin text-[#3674B5]" />
             Starting Camera...
           </Badge>
         );
       case "searching":
         return (
-          <Badge variant="outline" className="gap-1.5 bg-background/80">
+          <Badge className="gap-1.5 rounded-full border border-[#A1E3F9] bg-[#D1F8EF] px-3 py-1 text-xs font-semibold text-[#3674B5] shadow-sm hover:bg-[#D1F8EF]">
             <Camera className="size-3" />
             Position your face in the frame
           </Badge>
         );
       case "face_detected":
         return (
-          <Badge className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-600">
+          <Badge className="gap-1.5 rounded-full border border-[#A1E3F9] bg-[#D1F8EF] px-3 py-1 text-xs font-semibold text-[#3674B5] shadow-sm hover:bg-[#D1F8EF]">
             <CheckCircle2 className="size-3" />
-            Face Detected
+            Face Detected • Ready
           </Badge>
         );
       case "capturing":
         return (
-          <Badge variant="secondary" className="gap-1.5">
+          <Badge className="gap-1.5 rounded-full border border-[#A1E3F9] bg-[#D1F8EF] px-3 py-1 text-xs font-semibold text-[#3674B5] shadow-sm hover:bg-[#D1F8EF]">
             <Loader2 className="size-3 animate-spin" />
             Processing Scan...
           </Badge>
         );
       case "error":
         return (
-          <Badge variant="destructive" className="gap-1.5">
+          <Badge variant="destructive" className="gap-1.5 rounded-full px-3 py-1 text-xs font-semibold shadow-sm">
             <ShieldAlert className="size-3" />
             Camera Unavailable
           </Badge>
@@ -269,15 +269,17 @@ export function FaceScanner({
     !disabled;
 
   return (
-    <div className="flex flex-col items-center gap-4">
-      <div className="text-center space-y-1">
-        <h3 className="text-base font-semibold tracking-tight">{resolvedTitle}</h3>
-        <p className="text-sm text-muted-foreground">{resolvedDescription}</p>
+    <div className="flex w-full flex-col gap-3.5">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-semibold text-[#0F172A]">{resolvedTitle}</span>
+        <span className="font-mono text-[11px] text-[#52657A]">On-device</span>
       </div>
 
-      <div className="flex items-center justify-center">{renderStatusBadge()}</div>
+      {resolvedDescription && (
+        <p className="text-xs text-[#52657A]">{resolvedDescription}</p>
+      )}
 
-      <div className="relative flex size-64 items-center justify-center overflow-hidden rounded-full border-4 border-muted bg-muted/40 shadow-inner sm:size-72">
+      <div className="relative flex h-56 w-full items-center justify-center overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#E8EEF4] shadow-inner sm:h-60">
         <video
           ref={videoRef}
           autoPlay
@@ -286,10 +288,21 @@ export function FaceScanner({
           className="size-full scale-x-[-1] object-cover"
         />
 
+        {/* Corner Scanning Brackets */}
+        <div className="pointer-events-none absolute top-3.5 left-3.5 size-5 rounded-tl-sm border-t-2 border-l-2 border-[#A1E3F9]" />
+        <div className="pointer-events-none absolute top-3.5 right-3.5 size-5 rounded-tr-sm border-t-2 border-r-2 border-[#A1E3F9]" />
+        <div className="pointer-events-none absolute bottom-3.5 left-3.5 size-5 rounded-bl-sm border-b-2 border-l-2 border-[#A1E3F9]" />
+        <div className="pointer-events-none absolute right-3.5 bottom-3.5 size-5 rounded-br-sm border-r-2 border-b-2 border-[#A1E3F9]" />
+
+        {/* Bottom Status Pill */}
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2">
+          {renderStatusBadge()}
+        </div>
+
         {(status === "loading_models" || status === "requesting_camera") && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 backdrop-blur-xs">
-            <Loader2 className="size-7 animate-spin text-primary" />
-            <span className="text-xs font-medium text-muted-foreground">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#F4F8FB]/85 backdrop-blur-xs">
+            <Loader2 className="size-7 animate-spin text-[#3674B5]" />
+            <span className="text-xs font-medium text-[#52657A]">
               {status === "loading_models"
                 ? "Loading AI Models..."
                 : "Requesting Camera Access..."}
@@ -298,13 +311,13 @@ export function FaceScanner({
         )}
 
         {status === "face_detected" && (
-          <div className="pointer-events-none absolute inset-0 rounded-full ring-4 ring-emerald-500/70 ring-inset" />
+          <div className="pointer-events-none absolute inset-0 rounded-2xl ring-2 ring-[#3674B5]/50 ring-inset" />
         )}
 
         {status === "error" && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/90 p-6 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#F4F8FB]/95 p-6 text-center">
             <ShieldAlert className="size-8 text-destructive" />
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-[#52657A]">
               Camera access is required for biometric verification.
             </span>
           </div>
@@ -312,7 +325,7 @@ export function FaceScanner({
       </div>
 
       {errorMessage && (
-        <Alert variant="destructive" className="w-full">
+        <Alert variant="destructive" className="w-full rounded-xl">
           <ShieldAlert className="size-4" />
           <AlertTitle>Scanner Error</AlertTitle>
           <AlertDescription>{errorMessage}</AlertDescription>
@@ -324,7 +337,7 @@ export function FaceScanner({
           <Button
             type="button"
             variant="outline"
-            className="w-full"
+            className="h-11 w-full rounded-xl border-[#E2E8F0] font-semibold"
             onClick={handleRetryCamera}
           >
             <RefreshCw className="size-4" />
@@ -333,7 +346,7 @@ export function FaceScanner({
         ) : (
           <Button
             type="button"
-            className="w-full"
+            className="h-11 w-full rounded-xl bg-[#3674B5] font-semibold text-white shadow-sm hover:bg-[#2B5D94]"
             disabled={!isReadyToCapture}
             onClick={() => void handleCapture()}
           >
