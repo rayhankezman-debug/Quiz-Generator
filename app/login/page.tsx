@@ -147,7 +147,7 @@ function LoginFormContent() {
         </h2>
         <p className="text-sm text-[#52657A]">
           {step === "credentials"
-            ? "Sign in with your university email and quick face verification."
+            ? "Sign in with your email and quick face verification."
             : userName
               ? `Welcome back, ${userName}. Verify your face to unlock your workspace.`
               : "Verify your face to unlock your workspace."}
@@ -183,7 +183,7 @@ function LoginFormContent() {
             <Input
               id="login-email"
               type="email"
-              placeholder="alex@university.edu"
+              placeholder="alex@gmail.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required

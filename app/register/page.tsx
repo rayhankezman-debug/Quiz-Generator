@@ -144,7 +144,7 @@ export default function RegisterPage() {
           </h2>
           <p className="text-sm text-[#52657A]">
             {step === "account"
-              ? "Enter your details to get started with AI-powered study quizzes."
+              ? "Create your account with your email and register your face for secure access."
               : step === "face"
                 ? "Complete face enrollment to protect your workspace with biometric verification."
                 : "Your account and face signature have been saved."}
@@ -183,7 +183,7 @@ export default function RegisterPage() {
               <Input
                 id="email"
                 type="email"
-                placeholder="alex@university.edu"
+                placeholder="alex@gmail.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
